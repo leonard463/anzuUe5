@@ -106,9 +106,9 @@ namespace AnzuMenuUI
 
     const TCHAR* const Labels[] = {
         TEXT("前进"), TEXT("后退"), TEXT("左移"), TEXT("右移"), TEXT("跳跃 / 升高"), TEXT("跑步"),
-        TEXT("滑铲 / 蹲下"), TEXT("互动"), TEXT("坐下"), TEXT("躺下"), TEXT("换装"), TEXT("鞋子"),
-        TEXT("摄影"), TEXT("拍照"), TEXT("表情与动作"), TEXT("摄影看镜头"), TEXT("俯卧撑"), TEXT("复位"),
-        TEXT("望远镜"), TEXT("骑猪 / 投币"), TEXT("花雨"), TEXT("海鸥"), TEXT("海报"), TEXT("对准角色"),
+        TEXT("滑铲 / 蹲下"), TEXT("互动 / 上下车"), TEXT("坐下 / 自动驾驶"), TEXT("躺下"), TEXT("换装"), TEXT("鞋子"),
+        TEXT("摄影"), TEXT("拍照"), TEXT("表情与动作"), TEXT("摄影看镜头"), TEXT("俯卧撑"), TEXT("载具回正 / 摄影复位"),
+        TEXT("望远镜"), TEXT("骑猪 / 投币"), TEXT("花雨"), TEXT("海鸥 / 视角"), TEXT("海报"), TEXT("对准角色"),
         TEXT("网格"), TEXT("地图"), TEXT("隐藏"), TEXT("说明"), TEXT("设置"), TEXT("切换角色")
     };
 }
@@ -136,6 +136,12 @@ struct FAnzuMenu::FState
     int32 Season = 0, SlotPage = 0, PhotoPage = 0, PhotoIndex = 0, ControlsPage = 0;
     int32 Editing = -1, Focus = -1, Hover = -1, Down = -1, Slider = -1;
     FRect Rail;
+    int32 PadEdit=-1,LastDirection=0;
+    float RepeatDelay=0.f;
+    void PadPage();
+    void Controller(APlayerController* PC,float Dt);
+    float Fraction(int32 Index) const;
+    void SetFraction(int32 Index,float T);
     double PreviewEnd=0.;
     EWindowMode::Type SavedMode=EWindowMode::Windowed, SelectedMode=EWindowMode::Windowed;
     FIntPoint SavedSize{},SelectedSize{},Desktop{},WindowSize{0,0};
@@ -210,6 +216,8 @@ struct FAnzuMenu::FState
     UTexture2D* Photo(int32 Id);
 };
 
+#include "AnzuPadMenu.inl"
+
 void FAnzuMenu::FState::Initialize()
 {
     using namespace AnzuMenuUI;
@@ -234,6 +242,10 @@ void FAnzuMenu::FState::Initialize()
     ConfigData->TryGetNumberField(TEXT("music"), M.Music);
     ConfigData->TryGetNumberField(TEXT("voice"), M.Voice);
     ConfigData->TryGetNumberField(TEXT("menu"), M.MenuVolume);
+    M.EngineVolume=M.MenuVolume;
+    ConfigData->TryGetNumberField(TEXT("engineVolume"),M.EngineVolume);
+    M.EngineVolume=FMath::Clamp(M.EngineVolume,0.f,1.f);
+    M.Pad.Load(*ConfigData);
     ConfigData->TryGetBoolField(TEXT("showFPS"), M.bShowFPS);
     ConfigData->TryGetBoolField(TEXT("inlineHardwareRT"), M.bHardwareRT);
     ConfigData->TryGetNumberField(TEXT("sensitivity"),M.Sensitivity);
@@ -283,6 +295,8 @@ void FAnzuMenu::FState::SaveSettings()
     Data->SetBoolField(TEXT("showFPS"), M.bShowFPS);
     Data->SetBoolField(TEXT("inlineHardwareRT"), M.bHardwareRT);
     Data->SetNumberField(TEXT("sensitivity"),M.Sensitivity);
+    Data->SetNumberField(TEXT("engineVolume"),M.EngineVolume);
+    M.Pad.Save(*Data);
     Data->SetNumberField(TEXT("upscale"),M.Upscale);
     Data->SetNumberField(TEXT("windowWidth"),WindowSize.X);
     Data->SetNumberField(TEXT("windowHeight"),WindowSize.Y);
@@ -323,7 +337,8 @@ void FAnzuMenu::FState::Change(FName Next)
     Images.Reset();
     Pending = NAME_None;
     Question.Reset();
-    Hover = Down = Slider = Editing = Focus = -1;
+    Hover = Down = Slider = Editing = Focus = PadEdit = -1;
+    LastDirection=0;
     if (Page == TEXT("Title"))
     {
         bTitle = true;
@@ -352,7 +367,7 @@ void FAnzuMenu::FState::Ask(FName Command, int32 Value, const FString& Message)
     PendingValue = Value;
     Question = Message;
     Targets.Reset();
-    Hover = Down = -1;
+    Hover = Down = Focus = -1;
 }
 
 void FAnzuMenu::FState::Back()
@@ -366,6 +381,7 @@ void FAnzuMenu::FState::Back()
         return;
     }
     if (!Question.IsEmpty()) { Ask(NAME_None, 0, TEXT("")); return; }
+    if (PadEdit>=0) { PadEdit=-1; return; }
     if (Editing >= 0) { Editing = -1; return; }
     if (Page == TEXT("Title")) { Execute(TEXT("Quit")); return; }
     if (Page == TEXT("Photo")) { Change(TEXT("Album")); return; }
@@ -501,6 +517,11 @@ void FAnzuMenu::FState::Execute(FName Command, int32 Value)
     else if (Command == TEXT("Photo")) { PhotoIndex = Value; PhotoPage = Value / 15; Change(TEXT("Photo")); }
     else if (IsSettings(Command)) { Change(Command); }
     else if (Command == TEXT("ControlsPage")) { ControlsPage = Value; Change(TEXT("Config")); }
+    else if (Command==TEXT("PadBind")) { PadEdit=Value; }
+    else if (Command==TEXT("PadReset")) { Ask(TEXT("PadDefault"),0,TEXT("恢复手柄的默认按键与灵敏度吗？")); }
+    else if (Command==TEXT("PadDefault")) { M.Pad.Reset(); SaveSettings(); }
+    else if (Command==TEXT("PadInvert")) { M.Pad.bInvert=!M.Pad.bInvert; SaveSettings(); }
+    else if (Command==TEXT("PadSwap")) { M.Pad.bSwap=!M.Pad.bSwap; SaveSettings(); }
     else if (Command == TEXT("Rebind"))
     {
         Editing = Value;
@@ -573,19 +594,24 @@ void FAnzuMenu::FState::Step(int32 Dir)
         Execute(TEXT("PhotoPage"), (PhotoPage + Dir + Count) % Count);
     }
     if (Page == TEXT("Save") || Page == TEXT("Load")) { Execute(TEXT("SlotPage"), (SlotPage + Dir + 10) % 10); }
-    if (Page == TEXT("Config")) { Execute(TEXT("ControlsPage"), (ControlsPage + Dir + 3) % 3); }
+    if (Page == TEXT("Config")) { Execute(TEXT("ControlsPage"), (ControlsPage + Dir + 6) % 6); }
 }
 
 void FAnzuMenu::FState::Keyboard(APlayerController* PC, float Dt)
 {
+    if (PadEdit>=0 || (M.Pad.bUsing && Page!=TEXT("Walk") && Slider<0))
+    {
+        Controller(PC,Dt);
+        return;
+    }
     auto Just = [PC](FKey K){ return PC->WasInputKeyJustPressed(K); };
-    if ((Page==TEXT("Walk") || Page==TEXT("Backpack") || Page==TEXT("FieldKit") || Page==TEXT("Meditation")) && Just(EKeys::Tab))
+    if ((Page==TEXT("Walk") || Page==TEXT("Backpack") || Page==TEXT("FieldKit") || Page==TEXT("Meditation")) && M.Press(PC,EKeys::Tab))
     {
         M.Media->Sound(TEXT("sub"));
         Change(Page==TEXT("Walk")?TEXT("FieldKit"):TEXT("Walk"));
         return;
     }
-    if (Just(EKeys::Escape) || (Page != TEXT("Walk") && Just(EKeys::RightMouseButton)))
+    if (M.Press(PC,EKeys::Escape) || (Page != TEXT("Walk") && Just(EKeys::RightMouseButton)))
     {
         M.Media->Sound(TEXT("sub"));
         if (Page == TEXT("Walk")) { bTravel = false; Change(TEXT("Menu")); }
@@ -634,12 +660,12 @@ void FAnzuMenu::FState::Keyboard(APlayerController* PC, float Dt)
     }
     if (Page == TEXT("Walk") || Page == TEXT("Expression") || Page == TEXT("Pose") || Page == TEXT("Duo"))
     {
-        if (M.bCanInvite && Just(M.Key(EKeys::B)))
+        if (M.bCanInvite && M.Press(PC,EKeys::B))
         {
             Change(Page == TEXT("Duo") ? TEXT("Walk") : TEXT("Duo"));
             return;
         }
-        if (Just(M.Key(EKeys::Q))) { Change(Page == TEXT("Expression") ? TEXT("Walk") : TEXT("Expression")); return; }
+        if (M.Press(PC,EKeys::Q)) { Change(Page == TEXT("Expression") ? TEXT("Walk") : TEXT("Expression")); return; }
     }
     if (AnzuMenuUI::IsSettings(Page) && Just(EKeys::Tab))
     {
@@ -650,7 +676,7 @@ void FAnzuMenu::FState::Keyboard(APlayerController* PC, float Dt)
     {
         FName Shortcut;
         if (Just(M.Key(EKeys::I))) { Shortcut = TEXT("Help"); }
-        else if (Just(M.Key(EKeys::M))) { Shortcut = TEXT("Map"); }
+        else if (M.Press(PC,EKeys::M)) { Shortcut = TEXT("Map"); }
         else if (Just(M.Key(EKeys::O))) { Shortcut = TEXT("Config"); }
         if (!Shortcut.IsNone())
         {
@@ -683,15 +709,7 @@ void FAnzuMenu::FState::Keyboard(APlayerController* PC, float Dt)
 
 void FAnzuMenu::FState::Volume()
 {
-    if (Slider==3)
-    {
-        const float Amount=FMath::Clamp((MX-Rail.X)/Rail.W,0.f,1.f);
-        M.Sensitivity=(20+FMath::RoundToInt(Amount*56.f)*5)/100.f;
-        return;
-    }
-    float& V = Slider == 0 ? M.Music : Slider == 1 ? M.Voice : M.MenuVolume;
-    const float NewValue = FMath::Clamp((MX - Rail.X) / Rail.W, 0.f, 1.f);
-    if (V != NewValue) { V = NewValue; M.Action(TEXT("sound")); }
+    SetFraction(Slider,(MX-Rail.X)/Rail.W);
 }
 
 void FAnzuMenu::FState::Pointer(APlayerController* PC)
@@ -802,9 +820,9 @@ bool FAnzuMenu::Tick(APlayerController* PC, float Dt)
         S.Question=FString::Printf(TEXT("保留显示设置吗？  %d 秒后还原"),FMath::CeilToInt32(Remaining));
     }
     const FName Previous = S.Page;
-    const bool bRebinding = S.Editing >= 0;
+    const bool bRebinding = S.Editing >= 0 || S.PadEdit>=0;
     S.Keyboard(PC, Dt);
-    if (Active() && Previous == S.Page && !bRebinding) { S.Pointer(PC); }
+    if (Active() && Previous==S.Page && !bRebinding && (!Pad.bUsing || S.Slider>=0)) { S.Pointer(PC); }
     if (!S.bCursorSet || S.bCursor != Active())
     {
         S.bCursor = Active();
@@ -904,7 +922,7 @@ int32 FAnzuMenu::FState::Hit(FRect R, FName Command, int32 Value, FRect Icon)
         return FRect{OX + Box.X * Scale, OY + Box.Y * Scale, Box.W * Scale, Box.H * Scale};
     };
     const int32 Id = Targets.Add(FTarget{ToScreen(R), Command, Value, ToScreen(Icon)});
-    const bool bOver = Targets[Id].Contains(MX, MY);
+    const bool bOver = !M.Pad.bUsing && Targets[Id].Contains(MX, MY);
     if (Down == Id && bHeld && bOver) { return 2; }
     return (Focus >= 0 ? Focus == Id : bOver) ? 1 : 0;
 }
@@ -1066,15 +1084,15 @@ void FAnzuMenu::FState::Selector()
     Fill({0,0,214,536}, FLinearColor(1,.955f,.89f,.96f));
     Fill({0,0,4,536}, Gold);
     Text(bDuo ? TEXT("Duet") : bPose ? TEXT("Pose") : TEXT("Expression"), {25,12,134,35}, 22, Ink, -1);
-    Text(bDuo ? TEXT("杏铃与杏璃") : bPose ? TEXT("姿势") : TEXT("表情"), {26,45,135,20}, 13, Ink, -1);
+    Text(bDuo ? TEXT("杏铃与杏璃") : bPose ? TEXT("姿势") : TEXT("表情与动作"), {26,45,135,20}, 13, Ink, -1);
     Clover(153,20,39);
     Fill({22,76,170,1}, Gold);
     auto Row = [&](FName Command, const FString& Label, float Y, bool bEnabled)
     {
-        FRect R{15,Y,185,bPose ? 39.f : 43.f};
+        FRect R{15,Y,185,bPose ? 39.f : 36.f};
         const bool bActive = bDuo ? Command == FName(AnzuPair::Shots[M.PairPose].Command) : Command == M.Motion || (Command == TEXT("idle") && M.Motion.IsNone()) ||
             (Command == TEXT("bunny") && M.Motion == TEXT("hop")) || (Command == TEXT("jacks") && M.Motion == TEXT("pose10"));
-        if (bActive) { Fill(R, Over); Clover(28,Y+9,22); }
+        if (bActive) { Fill(R, Over); Clover(28,Y+(R.H-22.f)*.5f,22); }
         const int32 Mode = bEnabled ? Hit(R, Command) : 0;
         if (Mode) { Fill(R, Mode == 2 ? Pressed : Over); }
         Text(Label, {65,Y,130,R.H}, 17, bEnabled ? Ink : FLinearColor(.32f,.30f,.27f), -1);
@@ -1095,9 +1113,9 @@ void FAnzuMenu::FState::Selector()
         for (int32 I = 1; I < UE_ARRAY_COUNT(AnzuPair::Shots); ++I)
         {
             const auto& Shot = AnzuPair::Shots[I];
-            const float Y = 180.f + (I - 1) * 44.f;
+            const float Y = 180.f + (I - 1) * 37.f;
             Row(Shot.Command, Shot.Label, Y, true);
-            if (I != M.PairPose) Text(FString::Printf(TEXT("%02d"), I), {28,Y,31,43}, 12, Sage);
+            if (I != M.PairPose) Text(FString::Printf(TEXT("%02d"), I), {28,Y,31,36}, 12, Sage);
         }
         Fill({22,405,170,1}, Gold);
         Row(AnzuPair::Shots[0].Command, M.PairPose ? AnzuPair::Shots[0].Label : TEXT("保持单人"), 412, true);
@@ -1119,12 +1137,14 @@ void FAnzuMenu::FState::Selector()
     const TCHAR* const Faces[] = {TEXT("开心招手"), TEXT("眨眼比 V"), TEXT("害羞捧脸"), TEXT("惊讶"), TEXT("难过落泪"), TEXT("开怀大笑")};
     for (int32 I = 0; I < 6; ++I)
     {
-        Row(FName(*FString::Printf(TEXT("mood%d"), I+4)), Faces[I], 130.f + I * 45, true);
+        Row(FName(*FString::Printf(TEXT("mood%d"), I+4)), Faces[I], 122.f + I * 37, true);
     }
-    Fill({22,404,170,1}, Gold);
-    Text(M.bStanding ? TEXT("动作") : TEXT("动作 · 站立时可用"), {26,410,167,21}, 13, Ink, -1);
-    Row(TEXT("bunny"), TEXT("兔子跳"), 433, M.bStanding);
-    Row(TEXT("jacks"), TEXT("开合跳"), 478, M.bStanding);
+    Fill({22,347,170,1}, Gold);
+    Text(M.bStanding ? TEXT("动作") : TEXT("动作 · 站立时可用"), {26,352,167,21}, 13, Ink, -1);
+    Row(TEXT("bunny"), TEXT("兔子跳"), 375, M.bStanding);
+    Row(TEXT("jacks"), TEXT("开合跳"), 412, M.bStanding);
+    Row(TEXT("noseFan"), TEXT("捂鼻子散味舞"), 449, M.bStanding);
+    Row(TEXT("flowerHands"), TEXT("摇花手"), 486, M.bStanding);
 }
 
 void FAnzuMenu::FState::SlotLabel(int32 Id, FRect R, bool bQuick)
@@ -1182,8 +1202,8 @@ void FAnzuMenu::FState::Cards()
 void FAnzuMenu::MouseDelta(APlayerController* PC,float& X,float& Y) const
 {
     PC->GetInputMouseDelta(X,Y);
-    X*=Sensitivity;
-    Y*=Sensitivity;
+    X=X*Sensitivity+Pad.Look.X;
+    Y=Y*Sensitivity+Pad.Look.Y;
 }
 
 void FAnzuMenu::FState::ReadVideo()
@@ -1446,16 +1466,17 @@ void FAnzuMenu::FState::Config()
     };
     if (Page==TEXT("Sound"))
     {
-        const TCHAR* const Names[]={TEXT("背景音乐"),TEXT("角色语音"),TEXT("菜单音效")};
-        const float Values[]={M.Music,M.Voice,M.MenuVolume};
-        for (int32 I=0; I<3; ++I)
+        const TCHAR* const Names[]={TEXT("背景音乐"),TEXT("角色语音"),TEXT("菜单音效"),TEXT("载具音效")};
+        const float Values[]={M.Music,M.Voice,M.MenuVolume,M.EngineVolume};
+        for (int32 I=0; I<4; ++I)
         {
             const float V=FMath::Clamp(Values[I],0.f,1.f);
-            Level(Names[I],I,276.f+78*I,V,FMath::RoundToInt(V*100));
+            Level(Names[I],I==3?9:I,256.f+76*I,V,FMath::RoundToInt(V*100));
         }
         return;
     }
 
+    if (ControlsPage>=3) { PadPage(); return; }
     Level(TEXT("鼠标灵敏度"),3,215,(M.Sensitivity-.2f)/2.8f,FMath::RoundToInt(M.Sensitivity*100));
     Link(TEXT("重置"),{991,215,74,36},TEXT("ResetMouse"),0,15);
     Fill({223,264,835,1},Gold);
@@ -1471,6 +1492,8 @@ void FAnzuMenu::FState::Config()
         Link(Editing==K ? FString(TEXT("请按新键")) : KeyName(Bindings[K]),KeyCell,TEXT("Rebind"),K);
     }
     Fill({196,553,888,1},Gold);
+    Fill({418,576,163,36},FLinearColor(1,1,1,.83f));
+    Link(TEXT("手柄设置"),{418,576,163,36},TEXT("ControlsPage"),3,17);
     Link(TEXT("恢复默认按键"),{205,576,166,36},TEXT("ResetKeys"));
     Link(TEXT("上一页"),{763,576,107,36},TEXT("ControlsPage"),(ControlsPage+2)%3);
     Text(FString::Printf(TEXT("%d / 3"),ControlsPage+1),{876,576,76,36});
@@ -1581,11 +1604,12 @@ void FAnzuMenu::FState::Help()
         K(7) + TEXT("   开关门、互动、传送、入座和泡澡"),
         K(8) + TEXT(" / ") + K(9) + TEXT("   坐下 / 躺下，移动起身"),
         K(10) + TEXT(" / ") + K(11) + TEXT("   换装 / 鞋子     ") + K(29) + TEXT("   切换角色"),
-        K(14) + TEXT("   表情、兔子跳、开合跳"),
+        K(14) + TEXT("   表情、跳跃与舞蹈"),
         K(16) + TEXT("   俯卧撑，移动取消动作"),
         K(19) + TEXT("   户外骑猪或下地，池边投币"),
         K(20) + TEXT(" / ") + K(21) + TEXT("   花雨 / 海鸥"),
-        K(17) + TEXT(" / ") + K(18) + TEXT("   复位 / 望远镜")
+        K(17) + TEXT(" / ") + K(18) + TEXT("   载具回到道路 / 望远镜"),
+        K(7) + TEXT(" 上下车    ") + Walk + TEXT(" 驾驶    ") + K(4) + TEXT(" 刹车")
     };
     const TArray<FString> Right = {
         TEXT("骑猪跟随镜头，按住右键环视"),
@@ -1599,12 +1623,13 @@ void FAnzuMenu::FState::Help()
         TEXT("绘本树下可阅读，拍照可保存到相册"),
         K(25) + TEXT(" / ") + K(28) + TEXT("   地图 / 设置"),
         K(26) + TEXT("   隐藏提示     F3   切换画质"),
-        K(27) + TEXT("   操作说明，") + K(22) + TEXT("   查看海报")
+        K(27) + TEXT("   操作说明，") + K(22) + TEXT("   查看海报"),
+        K(8) + TEXT(" 自动驾驶    ") + K(21) + TEXT(" 换视角，自动时可坐副驾")
     };
     for (int32 I = 0; I < Left.Num(); ++I)
     {
-        Text(Left[I], {269,116.f+I*42,367,40}, 18, Ink, -1);
-        Text(Right[I], {656,116.f+I*42,367,40}, 18, Ink, -1);
+        Text(Left[I], {269,116.f+I*38,367,37}, 18, Ink, -1);
+        Text(Right[I], {656,116.f+I*38,367,37}, 18, Ink, -1);
     }
     Fill({260,624,760,1}, Gold);
     Text(FString(TEXT("夹娃娃机    ")) + K(7) + TEXT(" 进入    ") + Walk + TEXT(" 移动    鼠标探身    ") +
@@ -1807,6 +1832,16 @@ void FAnzuMenu::Draw(AHUD* HUD, float W, float H)
     S.OX = (W - S.Scale * 1280) * .5f;
     S.OY = (H - S.Scale * 720) * .5f;
     S.DrawPage();
+    if (Pad.bUsing && S.Targets.IsValidIndex(S.Focus))
+    {
+        const auto& Area=S.Targets[S.Focus].Area;
+        const float D=FMath::Max(1.f,2.f*S.Scale);
+        const auto C=AnzuMenuUI::Sage;
+        HUD->DrawRect(C,Area.X,Area.Y-D,Area.W,D);
+        HUD->DrawRect(C,Area.X,Area.Y+Area.H,Area.W,D);
+        HUD->DrawRect(C,Area.X-D,Area.Y-D,D,Area.H+2*D);
+        HUD->DrawRect(C,Area.X+Area.W,Area.Y-D,D,Area.H+2*D);
+    }
     S.Canvas = nullptr;
 }
 

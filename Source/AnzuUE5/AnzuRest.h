@@ -22,6 +22,7 @@ public:
     bool Tick(float Dt,bool bPhoto,bool bUniform,bool bNoShoes,FAnzuRig& Rig,float& Heading);
     FString Hint(FVector Feet,const FString& KeyText=TEXT("F")) const;
     bool BesideFixture(FVector Feet) const;
+    bool ShowerRunning() const { return Action==TEXT("shower") && !bRising && Phase>.66f; }
     FVector BathFocus() const { return Place+FVector(0,0,9.5); }
     FVector Offset() const { return CameraOffset; }
     FName Activity() const { return Action; }

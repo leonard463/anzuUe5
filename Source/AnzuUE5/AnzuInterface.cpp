@@ -1,4 +1,6 @@
+#include "AnimeCharacterLighting.h"
 #include "AnzuGameMode.h"
+#include "AnzuDrive.h"
 #include "AnzuVending.h"
 #include "AnzuPair.h"
 #include "AnzuMenu.h"
@@ -52,7 +54,7 @@ void AAnzuWalker::Visit(APlayerController* PC,float Dt)
     PC->GetMousePosition(X,Y);
     const bool Click=PC->WasInputKeyJustPressed(EKeys::LeftMouseButton);
     auto Press=[&](int32 I){return Click && AnzuPanel::Control(W,H,I).Contains(X,Y);};
-    if (PC->WasInputKeyJustPressed(EKeys::Escape) || PC->WasInputKeyJustPressed(EKeys::RightMouseButton) || Press(2))
+    if (PC->WasInputKeyJustPressed(EKeys::Escape) || PC->WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Right) || PC->WasInputKeyJustPressed(EKeys::RightMouseButton) || Press(2))
     {
         bVisiting=false;
         Fill->SetVisibility(false);
@@ -67,15 +69,18 @@ void AAnzuWalker::Visit(APlayerController* PC,float Dt)
     FVector Look=Feet()+FVector(0,0,82);
     FVector Eye=Look+FRotator(0,Heading+180,0).Vector()*FMath::Max(238.,181.*W/FMath::Max(1,H))+FVector(0,0,17);
     View->SetWorldLocationAndRotation(Eye,(Look-Eye).Rotation());
-    Fill->SetWorldLocation(Eye*.6+Look*.4+FVector(68,0,104));
-    Fill->SetVisibility(true);
-    if (Press(-1) || PC->WasInputKeyJustPressed(Menu->Key(EKeys::F6)))
+    if (!FAnimeCharacterLighting::Enabled())
+    {
+        Fill->SetWorldLocation(Eye*.6+Look*.4+FVector(68,0,104));
+        Fill->SetVisibility(true);
+    }
+    if (Press(-1) || Menu->Press(PC,EKeys::F6))
     {
         SwitchCharacter();
         return;
     }
-    const bool Outfit=Press(0) || PC->WasInputKeyJustPressed(Menu->Key(EKeys::T));
-    const bool Shoes=Press(1) || PC->WasInputKeyJustPressed(Menu->Key(EKeys::G));
+    const bool Outfit=Press(0) || Menu->Press(PC,EKeys::T);
+    const bool Shoes=Press(1) || PC->WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Top) || Menu->Press(PC,EKeys::G);
     if (Outfit) ChangeOutfit();
     if (Shoes) bNoShoes=!bNoShoes;
     if (Click && !Outfit && !Shoes)
@@ -108,14 +113,24 @@ FString AAnzuWalker::Nearby() const
     if (bRiding || bPhoto || ClimbAge>=0 || Passing>=0 || Effects->bReady) return {};
     const FVector P=Feet();
     if (Vending && Vending->Active()) return {};
-    const FString UseKey=Menu->Key(EKeys::F).GetDisplayName().ToString();
+    const FString UseKey=Menu->Hint(EKeys::F);
+    if (Map->Fleet && !Rest->Active() && GetCharacterMovement()->IsMovingOnGround() && Changing<0 && Slide<0)
+    {
+        const auto Vehicle=Map->Fleet->Find(*this);
+        if (Vehicle!=INDEX_NONE)
+        {
+            const auto& V=Map->Fleet->Cars[Vehicle];
+            return UseKey+(V.HasDoor()?TEXT("  开门驾驶  "):V.IsCar()?TEXT("  进入座舱  "):
+                V.Kind==EAnzuVehicle::Bicycle?TEXT("  骑行  "):TEXT("  坐上  "))+V.Name;
+        }
+    }
     if (Vending && !Rest->Active() && GetCharacterMovement()->IsMovingOnGround() && Changing<0 && Slide<0 &&
         Effects->Swing<0 && Effects->Change<0 && Vending->Find(P)!=INDEX_NONE)
         return UseKey+(bAnri?TEXT("  购买饮料"):TEXT("  横踢售货机"));
     const double RoomX=(P.X+7086.25)/112.,RoomDepth=(-30900.-P.Y)/112.;
     if (!bSeaside && FMath::Abs(P.Z+645.)<65. && RoomX>5.22 && RoomX<10.34 && RoomDepth>.1 && RoomDepth<2.06)
     {
-        const auto Key=[this](FKey K){ return Menu->Key(K).GetDisplayName().ToString(); };
+        const auto Key=[this](FKey K){ return Menu->Hint(K); };
         if (Rest->MirrorDancing()) return Key(EKeys::E)+TEXT("  转身    ")+UseKey+TEXT("  离开");
         FString Hint=Rest->Activity()==TEXT("mirror")?Key(EKeys::E)+TEXT(" 转身   ")+UseKey+TEXT(" 离开"):
             Rest->BesideFixture(P)?UseKey+TEXT(" 照镜子"):FString(TEXT("更衣室"));
@@ -132,8 +147,8 @@ FString AAnzuWalker::Nearby() const
     if (!Door.IsEmpty()) return UseKey+TEXT("  ")+Door;
     if (FVector::Dist2D(P,bSeaside?FVector(2600,-435,0):FVector(-4820,-815,68))<312) return bSeaside?UseKey+TEXT("  返回公园"):UseKey+TEXT("  前往爪木崎");
     if (bSeaside && FVector::Dist2D(P,FVector(16000,0,648))<290 && P.X>15900) return P.Z>1500?UseKey+TEXT("  下塔"):UseKey+TEXT("  攀登灯塔");
-    if (ByPool()) return TEXT("N  投币许愿");
-    if (!bSeaside && FVector::Dist2D(P,FVector(1572,-2052,43))<370) return TEXT("Z  查看海报");
+    if (ByPool()) return Menu->Hint(EKeys::N)+TEXT("  投币许愿");
+    if (!bSeaside && FVector::Dist2D(P,FVector(1572,-2052,43))<370) return (Menu->Pad.bUsing?Menu->Hint(EKeys::E):Menu->Hint(EKeys::Z))+TEXT("  查看海报");
     return Rest->Hint(P,UseKey);
 }
 
@@ -211,6 +226,11 @@ void AAnzuWalker::RenderHUD(AHUD* HUD,float W,float H)
         HUD->DrawRect(FLinearColor(.019f,.025f,.026f,.54f),18*S,16*S,98*S,31*S);
         Label(FString::Printf(TEXT("%d FPS"),RealtimeFPS),67*S,31.5f*S,.91f,Milk);
     }
+    if (InVehicle() && !bPhoto)
+    {
+#include "AnzuDriveHUD.inl"
+        return;
+    }
     if (bMachine)
     {
         HUD->DrawRect(Ink,W-304*S,30*S,276*S,95*S);
@@ -230,12 +250,20 @@ void AAnzuWalker::RenderHUD(AHUD* HUD,float W,float H)
                 HUD->DrawRect(FLinearColor(1,1,1,.39f),0,H*I/3,W,1);
             }
         }
+        if (InVehicle() && ShutterFade<=0)
+        {
+            const FString Keys=Menu->Hint(EKeys::Enter)+TEXT("  拍照     ")+Menu->Hint(EKeys::L)+TEXT("  对准驾驶员     ")+Menu->Hint(EKeys::F2)+TEXT("  继续驾驶");
+            float Width=0,Height=0;
+            HUD->GetTextSize(Keys,Width,Height,Media->Font(),.88f*S);
+            HUD->DrawRect(Ink,32*S,H-74*S,Width+34*S,44*S);
+            Label(Keys,49*S+Width*.5f,H-52*S,.88f,Milk);
+        }
         if (Menu->bCanInvite && ShutterFade<=0)
         {
             const float X=W-155*S,Y=H-53*S;
             HUD->DrawRect(Ink,X-123*S,Y-22*S,246*S,44*S);
             HUD->DrawRect(Green,X-123*S,Y-22*S,3*S,44*S);
-            const auto KeyName=Menu->Key(EKeys::B).GetDisplayName().ToString();
+            const auto KeyName=Menu->Hint(EKeys::B);
             Label(KeyName+TEXT("    ")+(Menu->PairPose?AnzuPair::Shots[Menu->PairPose].Label:TEXT("邀请杏璃合照")),X,Y,.89f,Milk);
         }
         if (ShutterFade>0) HUD->DrawRect(FLinearColor(1,1,1,.73f*ShutterFade/.3f),0,0,W,H);

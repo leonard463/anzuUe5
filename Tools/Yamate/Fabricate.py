@@ -53,6 +53,7 @@ class Mesh:
         first=len(self.vertices)//36
         for i,p in enumerate(points):
             self.vertex(p,normals[i] if normals else n,uv[i] if uv is not None else plane_uv(p,n,scale),tint)
+        if material in (86,171) and n[2]>.8 and self.name.startswith('SM_Yamate_House_') and max(p[2]for p in points)<.35:material=77
         out=self.faces[material]
         for i in range(2,len(points)):
             b,c=first+i-1,first+i
@@ -122,7 +123,7 @@ class Mesh:
                         b=(i+1)%len(pts)
                         self.face(m,[prev[i],prev[b],pts[b],pts[i]],add(norm[i],pn[i]),normals=[pn[i],pn[b],norm[b],norm[i]])
                 if (s<0 and j==0) or (s>0 and j==steps):
-                    self.face(m,[pts[i*(steps+1)] for i in range(4)],mul(Z,s))
+                    self.face(m,pts,mul(Z,s))
                 prev,pn=pts,norm
     def export(self,kit):
         if not self.faces:return
@@ -159,6 +160,9 @@ class Kit:
         self.hedges=[]
         self.stops=[]
         self.roads=[]
+        self.motors={}
+        self.traffic=[]
+        self.lanes=[]
     def palette(self,key,base,color,rough,metal=0):
         self.coats[key]=[base,*color,rough,metal]
         return key
@@ -177,7 +181,7 @@ class Kit:
             assert isinstance(model,int) or model in self.keys or model.startswith('SM_Atelier_'),model
             overrides=[] if slot is None else [str(slot)]
             groups.append(dict(asset=str(model),casts=bool(shadow),distance=d,solid=self.solids.get(model,False),finish=overrides,items=frames))
-        result=dict(retire=self.retire,library=sorted(self.keys),groups=groups,boxes=self.boxes,seats=self.seats,coats=self.coats,hedges=self.hedges,stops=self.stops,streets=self.roads)
+        result=dict(retire=self.retire,library=sorted(self.keys),groups=groups,boxes=self.boxes,seats=self.seats,coats=self.coats,hedges=self.hedges,stops=self.stops,streets=self.roads,motors=self.motors,traffic=self.traffic,lanes=self.lanes)
         (self.folder/'kit.json').write_text(json.dumps(dict(meshes=self.meshes,nodes=self.nodes),separators=(',',':')),encoding='utf-8')
         (self.folder/'Yamate.json').write_text(json.dumps(result,separators=(',',':'),allow_nan=False),encoding='utf-8')
         print(f"{len(self.meshes)} meshes, {sum(sum(m['sections'])//3 for m in self.meshes):,} triangles, {len(groups)} groups, {sum(map(len,self.groups.values())):,} instances, {len(self.seats)} seats, {len(self.boxes)} collision volumes")

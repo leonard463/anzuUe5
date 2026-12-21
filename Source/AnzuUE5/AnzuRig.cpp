@@ -1,4 +1,7 @@
 #include "AnzuRig.h"
+#include "AnzuDrive.h"
+#include "Misc/CommandLine.h"
+#include "AnimeCharacterLighting.h"
 #include "AnzuVending.h"
 #include "AnzuContact.h"
 #include "AnzuPair.h"
@@ -135,6 +138,7 @@ void FAnzuRig::Initialize(UProceduralMeshComponent* Target,AAnzuDistrict* Map,co
 {
     using namespace AnzuData;
     Body=Target;
+    if (FAnimeCharacterLighting::Enabled()) Target->SetLightingChannels(true,true,false);
     Target->ShadowCacheInvalidationBehavior=EShadowCacheInvalidationBehavior::Always;
     Target->SetCastContactShadow(false);
     for (auto& Value:Scene->GetArrayField(TEXT("bones")))
@@ -184,6 +188,17 @@ void FAnzuRig::Initialize(UProceduralMeshComponent* Target,AAnzuDistrict* Map,co
         Piece.Outfit=N->GetIntegerField(TEXT("outfit"));
         Piece.Tag=N->GetIntegerField(TEXT("tag"));
         if (Piece.Tag==2) { ShapeLipProfile(S); }
+        if (Piece.Tag==1 && !FParse::Param(FCommandLine::Get(),TEXT("OriginalNeck")))
+        {
+            for (int32 I=0;I<S.Count;++I)
+            {
+                auto& V=S.Vertices[I];
+                if (V.Y<1.30f || S.Skin[I].Joint[0]!=128) continue;
+                const float Top=FMath::SmoothStep(.48f,.99f,S.Skin[I].Weight[0]);
+                const float Throat=1.f-FMath::SmoothStep(-.025f,.024f,V.Z);
+                V.Y+=Top*(.0046f+.0047f*Throat);
+            }
+        }
         if (Piece.Tag==1 || Piece.Tag==12 || Piece.Tag==25)
         {
             FitCalfProfile(S,bNewModel && Piece.Outfit==0);
@@ -233,6 +248,23 @@ void FAnzuRig::Initialize(UProceduralMeshComponent* Target,AAnzuDistrict* Map,co
         {
             Indices.Append(S.Indices,S.IndexCount);
         }
+        if (Indices.Num()!=S.IndexCount) { Piece.FullIndices=Indices; }
+        // Cache the toe and heel support distances of each shoe relative to its ankle.
+        if (Piece.Tag==14 || Piece.Tag==26)
+        {
+            for (int32 Press=0;Press<2;++Press)
+            {
+                const FQuat SoleTilt(FVector::RightVector,FAnzuDrive::ShoePitch(Press));
+                for (int32 I=0;I<S.Count;++I)
+                {
+                    const FVector Point=S.Vertices[I].Position();
+                    if (Point.Y>=0.) { continue; }
+                    const FVector P=SoleTilt.RotateVector(Point-FVector(Joints[11].Rest));
+                    Piece.Sole[Press].X=FMath::Max(Piece.Sole[Press].X,-P.X);
+                    Piece.Sole[Press].Y=FMath::Max(Piece.Sole[Press].Y,-P.Z);
+                }
+            }
+        }
         BindSection(Index,Indices);
         if (bNewModel && N->HasField(TEXT("material")))
         {
@@ -246,6 +278,7 @@ void FAnzuRig::Initialize(UProceduralMeshComponent* Target,AAnzuDistrict* Map,co
         {
             Target->SetMaterial(Index,Map->MaterialAt(N->GetIntegerField(TEXT("mat"))));
         }
+        if (FAnimeCharacterLighting::Enabled()) FAnimeCharacterLighting::Bind(Target,Index);
     };
     const auto& Meshes=Scene->GetArrayField(TEXT("meshes"));
     for (const auto& Value:Scene->GetArrayField(TEXT("nodes")))
@@ -269,7 +302,6 @@ void FAnzuRig::Initialize(UProceduralMeshComponent* Target,AAnzuDistrict* Map,co
     {
         AddPiece(Value->AsObject(),Value->AsObject(),true);
     }
-    // Two separate ten-bone chains. Keep clip stride and shared body joints intact.
     for (const auto& Value:Anri->GetArrayField(TEXT("points")))
     {
         const int32 Id=TwinHair.Points.AddDefaulted();
@@ -285,6 +317,36 @@ void FAnzuRig::Initialize(UProceduralMeshComponent* Target,AAnzuDistrict* Map,co
         if (Link>0) { TwinHair.Join(Id-1,Id,.0000008f); }
         if (Link>1) { TwinHair.Join(Id-2,Id,.00017f); }
         if (Link<10) { TwinBones.AddDefaulted_GetRef().Rest=Node.Rest; }
+    }
+    if (Anri->HasField(TEXT("hairGuides")))
+    {
+        for (const auto& Value:Anri->GetArrayField(TEXT("hairGuides")))
+        {
+            const auto& Guide=Value->AsObject();
+            const auto& Path=Guide->GetArrayField(TEXT("points"));
+            const int32 Partner=Guide->GetIntegerField(TEXT("partner"));
+            const bool bEdge=Partner>=0;
+            const float TipSpring=float(Guide->GetNumberField(TEXT("spring")));
+            const float ReachLimit=float(Guide->GetNumberField(TEXT("radius")));
+            const float AirDrag=float(Guide->GetNumberField(TEXT("drag")));
+            for (int32 Link=0;Link<Path.Num();++Link)
+            {
+                const int32 Id=TwinHair.Points.AddDefaulted();
+                auto& Node=TwinHair.Points[Id];
+                Node.Rest=FVector3f(Point(Path[Link]->AsObject()));
+                Node.Bone=128;
+                const float T=float(Link)/(Path.Num()-1);
+                Node.Mobility=FMath::Sqrt(T);
+                Node.bFitted=!bEdge;
+                Node.Radius=ReachLimit*T;
+                Node.Drag=AirDrag*(.74f+.26f*T);
+                Node.Spring=FMath::Lerp(bEdge?388.f:TipSpring*1.58f,TipSpring,T);
+                if (Link>0) TwinHair.Join(Id-1,Id,.0000008f);
+                if (Link>1) TwinHair.Join(Id-2,Id,bEdge?.00023f:.00038f);
+                if (bEdge && Link>0) TwinHair.Join(Partner+Link,Id,.00014f+.00063f*T);
+                if (Link+1<Path.Num()) TwinBones.AddDefaulted_GetRef().Rest=Node.Rest;
+            }
+        }
     }
     for (auto& Part:Pieces)
     {
@@ -408,6 +470,48 @@ void FAnzuRig::SmileLining(int32 Face,float Smile)
     if (!Body->IsMeshSectionVisible(Slot)) Body->SetMeshSectionVisible(Slot,true);
 }
 
+FVector FAnzuRig::WaterBead(float RadiusAngle,int32 Cuff) const
+{
+    const FVector Direction(FMath::Cos(RadiusAngle),FMath::Sin(RadiusAngle),0.);
+    const FVector Hip=FVector((Joints[5].Position+Joints[9].Position)*.5f);
+    const FVector Target=Cuff?FVector(Joints[Cuff].Position):Hip+Direction*23.-FVector(0.,0.,30.);
+    FVector DropAt=Target;
+    double Best=1.e6;
+    for (int32 Id=0;Id<Pieces.Num();++Id)
+    {
+        const auto& Piece=Pieces[Id];
+        const int32 Tag=Piece.Tag;
+        const bool bSkirt=Tag==8 || Tag==10 || Tag==15 || Tag==23;
+        if (!(bSkirt || (Cuff && ((Tag>=6 && Tag<=9) || Tag==21 || Tag==22 || Tag==27)))) { continue; }
+        if (!Body->IsMeshSectionVisible(Id)) { continue; }
+        const int32 BeadInterval=FMath::Max(1,Piece.P.Num()/800);
+        for (int32 I=0;I<Piece.P.Num();I+=BeadInterval)
+        {
+            const FVector& P=Piece.P[I];
+            if (!Cuff && P.Z>Hip.Z-3.) { continue; }
+            const double Score=Cuff?FVector::DistSquared(P,Target):
+                FVector::DistSquared2D(P,Target)+13.*(P.Z-Hip.Z);
+            if (Score<Best) { Best=Score; DropAt=P; }
+        }
+    }
+    return Body->GetComponentTransform().TransformPosition(DropAt);
+}
+
+void FAnzuRig::ClearStaleMotion()
+{
+    if (!Body.IsValid()) return;
+    for (int32 Index=0;Index<Pieces.Num();++Index)
+    {
+        auto& Piece=Pieces[Index];
+        if (Piece.LastFrame==MAX_uint64 || Piece.LastFrame>=GFrameCounter) continue;
+        Piece.LastFrame=MAX_uint64;
+        const auto* Section=Body->GetProcMeshSection(Index);
+        if (!Section || !Section->bSectionVisible || Section->ProcVertexBuffer.Num()!=Piece.P.Num() || Piece.P.IsEmpty()) continue;
+        SubmitSection(Index,{});
+        Piece.LastFrame=MAX_uint64;
+    }
+}
+
 void FAnzuRig::SubmitSection(int32 Index,const TArray<FColor>& Colors)
 {
     auto& Piece=Pieces[Index];
@@ -466,6 +570,25 @@ namespace
 
 void FAnzuRig::Pose(FName Name,float Dt,bool bUniform,bool bShoeless,int32 Shot,float ShotTime,FAnzuVending* Vend)
 {
+#if !UE_BUILD_SHIPPING
+    static const bool bMeter=FParse::Param(FCommandLine::Get(),TEXT("AnzuPoseStats"));
+    static double Times[6]={},Parts[36][4]={};
+    static int32 Count=0;
+    double Then=FPlatformTime::Seconds();
+    auto Meter=[&](int32 Phase,int32 Tag=-1,int32 Size=0)
+    {
+        if (!bMeter) { return; }
+        const double Now=FPlatformTime::Seconds();
+        const double Elapsed=(Now-Then)*1000.;
+        Times[Phase]+=Elapsed;
+        if (Tag>=0 && Tag<36 && Phase>=1 && Phase<=3)
+        {
+            Parts[Tag][Phase-1]+=Elapsed;
+            if (Phase==1) { Parts[Tag][3]+=Size; }
+        }
+        Then=Now;
+    };
+#endif
     TGuardValue<float> Seat(Mounted,Shot?0.f:Mounted);
     TGuardValue<float> Climb(Rim,Shot?0.f:Rim);
     if (Shot!=ActiveShot)
@@ -479,11 +602,26 @@ void FAnzuRig::Pose(FName Name,float Dt,bool bUniform,bool bShoeless,int32 Shot,
     if (Name==TEXT("ladder") && Rim>.3f) { Name=TEXT("idle"); }
     if (!Shot && Name==TEXT("idle") && !Expression.IsNone() && Rim<=0.f && !Furniture) { Name=Expression; }
     const FName Prior=State;
-    if (State!=Name) { State=Name; Time=0.f; }
+    if (State!=Name)
+    {
+        const auto Continuous=[](FName Action)
+        {
+            return Action==TEXT("idle") || Action==TEXT("walk") || Action==TEXT("run") || Action==TEXT("jump");
+        };
+        if (!Continuous(State) || !Continuous(Name))
+        {
+            Clothes[0].bReady=Clothes[1].bReady=Hair.bReady=TwinHair.bReady=false;
+            FMemory::Memzero(HairLift);
+        }
+        State=Name;
+        Time=0.f;
+    }
     Time=Shot?ShotTime:Time+Dt;
     const bool bStride=Move.bReady && (Name==TEXT("walk") || Name==TEXT("run"));
     const bool bFlying=Name==TEXT("jump") || Name==TEXT("flip");
-    const auto& Take=Actions.FindChecked(bStride?FName(TEXT("walk")):bFlying?FName(TEXT("jump")):Name);
+    const bool bFan=Name==TEXT("noseFan");
+    const bool bDance=bFan || Name==TEXT("flowerHands");
+    const auto& Take=Actions.FindChecked(bDance?FName(TEXT("idle")):bStride?FName(TEXT("walk")):bFlying?FName(TEXT("jump")):Name);
     // The two locomotion clips have different sample counts. Match their
     // stance centres before interpolating so a speed change keeps the same foot.
     struct FSample
@@ -503,14 +641,14 @@ void FAnzuRig::Pose(FName Name,float Dt,bool bUniform,bool bShoeless,int32 Shot,
         const float* V=Clip.Values.GetData();
         return FSample{V+First*Stride,V+((First+1)%Clip.Frames)*Stride,FMath::Frac(Frame)};
     };
-    const float Frame=Shot && Shot!=AnzuPair::Jacks?0.f:bStride?(Move.Cycle+.028f)*Take.Frames:
+    const float Frame=Shot && Shot!=AnzuPair::Jacks && !bFan?0.f:bStride?(Move.Cycle+.028f)*Take.Frames:
         bFlying?FMath::Clamp(.5f-Move.Vertical/1050.f,0.f,1.f)*(Take.Frames-1):
         FMath::Fmod(Time,Take.Seconds)/Take.Seconds*Take.Frames;
     const FSample ClipSample=Sample(Take,Frame);
-    FSample Base=ClipSample;
+    FSample Base=bFan?Sample(Take,0.f):ClipSample;
     FSample Mix=Base;
     float Alpha=bStride?Move.Run:(bFlying && !bAnri)?Move.Tuck:0.f;
-    const bool bWrapBody=!Shot && Take.BodyPeriod>0.f && Time>=Take.BodyPeriod;
+    const bool bWrapBody=!Shot && !bFan && Take.BodyPeriod>0.f && Time>=Take.BodyPeriod;
     if (bWrapBody)
     {
         const float Rate=Take.Frames/Take.Seconds;
@@ -597,7 +735,8 @@ void FAnzuRig::Pose(FName Name,float Dt,bool bUniform,bool bShoeless,int32 Shot,
         Bend(125,-24*Lean-9*FMath::Sin(PI*Lie)-25*FMath::Sin(PI*Rise));
         Bend(127,14*Lean+12*FMath::Sin(PI*Lie));
     }
-    const bool bFree=!Furniture && Mounted<=0.f && Rim<=0.f && Name!=TEXT("sit") && Name!=TEXT("ladder");
+    const bool bFree=!Driver && !Furniture && Mounted<=0.f && Rim<=0.f && Name!=TEXT("sit") && Name!=TEXT("ladder");
+    const bool bSanwei=bFan && (bFree || Shot);
     if (bFree || Shot)
     {
         const auto HipAngle=[this](int32 Leg)
@@ -607,14 +746,18 @@ void FAnzuRig::Pose(FName Name,float Dt,bool bUniform,bool bShoeless,int32 Shot,
         };
         const float LThigh=HipAngle(5),RThigh=HipAngle(9);
         const bool bLow=Name==TEXT("crouch") || Name==TEXT("crawl");
-        if (Shot) { PairPose(Shot,bShoeless); }
+        if (Shot && !bSanwei) { PairPose(Shot,bShoeless); }
+        else if (bDance)
+        {
+#include "AnzuDance.inl"
+        }
         else if (bFlying) { AirPose(); }
         else if (bLow) { CrouchPose(Name==TEXT("crawl"),!bUniform && !bAnri); }
         else if (bStride || Name==TEXT("idle") || Name==Expression) { GroundPose(bStride); }
         EasePose(Prior,Dt);
         if (!bFlying && !Shot) { Footing(Dt,bShoeless); }
         if (Vend) Vend->Pose(*this,bUniform,bShoeless);
-        if (Vend || Shot || bFlying || bStride || bLow || Move.Compression>0.f || Move.Brake>.01f)
+        if (Vend || Shot || bSanwei || bFlying || bStride || bLow || Move.Compression>0.f || Move.Brake>.01f)
         {
             // Front cloth supports are children of the pelvis, not the thighs.
             // Move them only by extra flexion introduced after clip sampling.
@@ -640,11 +783,27 @@ void FAnzuRig::Pose(FName Name,float Dt,bool bUniform,bool bShoeless,int32 Shot,
         SwitchLength=0;
         for (auto& Foot:Move.Feet) { Foot.bFixed=false; }
     }
-    if (PrayerTime>=0.f && PrayerTime<2.3f && !Shot) Blessing();
-    else if (!Shot) { ActionsAfterSample(Dt); }
-    else { Look(Dt); }
+    if (!bSanwei)
+    {
+        if (PrayerTime>=0.f && PrayerTime<2.3f && !Shot) Blessing();
+        else if (!Shot)
+        {
+            if (Driver && Driver->Car().IsCar())
+            {
+                const FPiece* Shoe=bShoeless?nullptr:Pieces.FindByPredicate([&](const FPiece& P)
+                {
+                    return (P.Tag==14 || P.Tag==26) && P.Outfit==int32(bUniform) &&
+                        (bUniform || P.bAnriModel==bAnri);
+                });
+                ShoeRest=Shoe?Shoe->Sole[0]:FVector2D(14.8,7.8);
+                ShoePressed=Shoe?Shoe->Sole[1]:FVector2D(16.2,9.);
+            }
+            ActionsAfterSample(Dt);
+        }
+        else { Look(Dt); }
+    }
     Carried=0;
-    if (!Vend && Equipped && !Shot && !Furniture && Mounted<=0.f && Rim<=0.f && Name!=TEXT("ladder") &&
+    if (!Vend && Equipped && !bSanwei && !Shot && !Furniture && Mounted<=0.f && Rim<=0.f && Name!=TEXT("ladder") &&
         Name!=TEXT("crawl") && Name!=TEXT("slide") && Name!=TEXT("push") && Name!=TEXT("flip"))
     {
         CarryLeft(!bUniform && !bAnri);
@@ -715,7 +874,7 @@ void FAnzuRig::Pose(FName Name,float Dt,bool bUniform,bool bShoeless,int32 Shot,
             if (Morph==5) return Shot==AnzuPair::Ride && !bAnri?.72f:Shot==AnzuPair::Wave && !bAnri?.52f:.19f;
             if (Morph==7) return .12f;
         }
-        if (!Face) { return bWrapBody?ClipSample.L(I):L(I); }
+        if (!Face) { return bWrapBody || bFan?ClipSample.L(I):L(I); }
         const int32 FaceB=(FaceA+1)%Face->Frames;
         return FMath::Lerp(Face->Values[FaceA*Stride+I],Face->Values[FaceB*Stride+I],FMath::Frac(FaceFrame));
     };
@@ -746,6 +905,67 @@ void FAnzuRig::Pose(FName Name,float Dt,bool bUniform,bool bShoeless,int32 Shot,
 
 
     const FVector3f HipCenter=(Joints[5].Position+Joints[9].Position)*.5f;
+    const bool bWheelchair=Driver && Driver->Car().Kind==EAnzuVehicle::Chair;
+    const bool bCyclist=Driver && Driver->Car().Kind==EAnzuVehicle::Bicycle;
+    const bool CarSeat=Driver && Driver->Car().IsCar();
+    const float SeatedDress=CarSeat?FMath::SmoothStep(.52f,.96f,DriveBlend):
+        !bAnri && !bUniform && (bWheelchair || bCyclist)?FMath::SmoothStep(.22f,.93f,DriveBlend):0.f;
+    const FVector3f LeftKnee=Joints[6].Position-HipCenter;
+    const FVector3f RightKnee=Joints[10].Position-HipCenter;
+    const auto CoverLap=[&](FVector3f Rest,FVector3f Normal,int32 Tag,FVector3f& P,FVector3f& N)
+    {
+        const float Influence=SeatedDress*FMath::SmoothStep(0.f,9.5f,99.f-Rest.Z);
+        if (Influence<=0.f || (Rest.Z>86.f && FMath::Abs(Rest.Y)>24.f)) { return; }
+        const float Length=Tag==23?(bOffice?26.f:21.f):48.f;
+        const float D=FMath::Clamp((96.f-Rest.Z)/Length,.0f,1.05f);
+        const float Radius=FMath::Max(1.f,FMath::Sqrt(Rest.X*Rest.X+.727f*Rest.Y*Rest.Y));
+        const float C=-Rest.X/Radius,S=.853f*Rest.Y/Radius;
+        const float Fold=FMath::Clamp(Radius-12.3f-D*18.5f,-3.7f,3.f);
+        const float Side=FMath::SmoothStep(-.41f,.41f,S);
+        const FVector3f Knee=FMath::Lerp(RightKnee,LeftKnee,Side);
+        const float Front=.5f+.5f*C*(1.38f-.38f*C*C);
+        const float KneeHeight=FMath::Lerp(FMath::Max(LeftKnee.Z,RightKnee.Z),Knee.Z,FMath::SmoothStep(0.f,.57f,FMath::Abs(S)));
+        if (CarSeat)
+        {
+            // Spread the skirt across the thighs and fold the long hem short of the wheel.
+            const float Depth=FMath::SmoothStep(0.f,1.f,D);
+            const float Reach=Tag==23?(bOffice?27.5f:24.5f):30.5f;
+            const float Pleat=FMath::Clamp(Radius-12.3f-D*(Tag==23?2.f:18.5f),-2.6f,2.6f);
+            const float X=FMath::Lerp(11.f,-FMath::Lerp(12.f,Reach,Depth),Front)-C*Pleat*.45f;
+            const float Y=S*(1.34f-.34f*S*S)*(14.8f+4.8f*Depth+Pleat*.28f);
+            const float Along=FMath::Clamp(-X/FMath::Max(1.f,-Knee.X),0.f,1.f);
+            const float FrontZ=FMath::Lerp(13.f,9.2f+KneeHeight*Along,Depth)+Pleat*.26f;
+            const float Z=FMath::Lerp(13.f-Depth*18.f,FrontZ,FMath::SmoothStep(-.28f,.49f,C));
+            const FVector3f Drape(X,Y,Z+(Tag==10?1.65f:0.f));
+            FVector3f Out(-C*.31f,S,FMath::SmoothStep(-.3f,.62f,C));
+            Out.Normalize();
+            P=FMath::Lerp(P,HipCenter+Drape,Influence);
+            N=FMath::Lerp(N,Out*(Normal.Y*S-Normal.X*C<0.f?-1.f:1.f),Influence*.8f).GetSafeNormal();
+            return;
+        }
+        const float Rise=FMath::SmoothStep(.01f,.73f,D);
+        const float Wrap=FMath::SmoothStep(.49f,1.06f,D);
+        const float Top=bWheelchair?11.7f:11.2f;
+        const float Width=bWheelchair?14.1f+5.1f*FMath::SmoothStep(.0f,.55f,D):14.1f+13.8f*D;
+        const float Toe=bWheelchair?46.f:FMath::Max(37.f,9.8f-Knee.X);
+        const float XBack=bWheelchair?11.f+1.1f*D:12.2f+16.f*D;
+        const float XFront=FMath::Lerp(12.5f,Toe,1.f-FMath::Square(FMath::Max(0.f,1.f-D*1.31f)))+2.1f*Wrap;
+        const float HemX=FMath::Lerp(XBack,-XFront,Front)-C*Fold*.46f;
+        const float HemY=S*(1.34f-.34f*S*S)*(Width+Fold*(bWheelchair?.19f:.63f));
+        const float Drop=bWheelchair?18.2f+4.3f*D:43.2f*D;
+        const float FrontZ=FMath::Lerp(13.f,KneeHeight+Top,Rise)-Wrap*(bWheelchair?20.8f:15.3f);
+        const float BackZ=bWheelchair?FMath::Lerp(13.f,-5.2f,FMath::SmoothStep(.0f,.85f,D)):13.f-Drop;
+        const float Across=FMath::SmoothStep(bWheelchair?-.22f:-.34f,.46f,C);
+        const float HemZ=FMath::Lerp(BackZ,FrontZ,Across)+Fold*.39f;
+        FVector3f Drape(HemX,HemY,HemZ);
+        FVector3f Out(-C*FMath::Lerp(.27f,1.f,Wrap),S,Across*(1.f-Wrap)*1.61f);
+        Out.Normalize();
+        if (Tag==10) { Drape+=Out*1.74f; }
+        if (Tag==15) { Drape.X+=1.8f; }
+        P=FMath::Lerp(P,HipCenter+Drape,Influence);
+        const float Sign=Normal.Y*S-Normal.X*C<0.f?-1.f:1.f;
+        N=FMath::Lerp(N,Out*Sign,.64f*Influence);
+    };
     const float Kick=Vend && Vend->bKick?FMath::SmoothStep(.14f,.4f,Vend->Age)*(1.f-FMath::SmoothStep(1.72f,1.99f,Vend->Age)):0.f;
     const auto& RightHip=Joints[9];
     const auto& Pelvis=Joints[4].Rotation;
@@ -781,13 +1001,14 @@ void FAnzuRig::Pose(FName Name,float Dt,bool bUniform,bool bShoeless,int32 Shot,
         (Shot==AnzuPair::Ride && bAnri) || Name==TEXT("crouch") || Name==TEXT("crawl");
     const float GroundZ=Shot?0.f:-2.f;
     Contact.bOffice=bOffice;
+    const auto HipAxis=Joints[4].Rotation.GetUpVector();
+    Contact.Pelvis.Place(HipCenter-HipAxis*16.f,HipCenter+HipAxis*14.f,Joints[4].Rotation.GetForwardVector(),18.5f);
     const FVector3f PelvisRoot=HipCenter-Joints[4].Rotation.GetUpVector()*5.5f;
     const FVector3f SpineFacing=Joints[125].Rotation.GetForwardVector();
     if (bOffice)
     {
         Contact.Blouse.Place(PelvisRoot,Joints[127].Position,SpineFacing,17.2f);
-        const FVector3f Up=Joints[4].Rotation.GetUpVector();
-        Contact.Pelvis.Place(HipCenter-Up*16.f,HipCenter+Up*14.f,Joints[4].Rotation.GetForwardVector(),18.5f);
+
     }
     else
     {
@@ -801,10 +1022,10 @@ void FAnzuRig::Pose(FName Name,float Dt,bool bUniform,bool bShoeless,int32 Shot,
     for (int32 I=0;I<2;++I)
     {
         const int32 Leg=I==0?5:9,Arm=I==0?212:233;
-        Contact.Thigh[I].Place(Joints[Leg].Position,Joints[Leg+1].Position,Joints[Leg].Rotation.GetForwardVector(),9.6f);
+        Contact.Thigh[I].Place(Joints[Leg].Position,Joints[Leg+1].Position,Joints[Leg].Rotation.GetForwardVector(),10.6f);
         Contact.Calf[I].Place(Joints[Leg+1].Position,Joints[Leg+2].Position,Joints[Leg+1].Rotation.GetForwardVector(),6.8f);
         Contact.Upper[I].Place(Joints[Arm].Position,Joints[Arm+2].Position,Joints[Arm].Rotation.GetForwardVector(),5.2f);
-        Contact.Lower[I].Place(Joints[Arm+2].Position,Joints[Arm+4].Position,Joints[Arm+2].Rotation.GetForwardVector(),4.1f);
+        Contact.Lower[I].Place(Joints[Arm+2].Position,Joints[Arm+4].Position,Joints[Arm+2].Rotation.GetForwardVector(),4.95f);
     }
     TArray<int32,TInlineAllocator<32>> Order;
     const bool bAlice=!bUniform && !bAnri;
@@ -822,20 +1043,29 @@ void FAnzuRig::Pose(FName Name,float Dt,bool bUniform,bool bShoeless,int32 Shot,
             }
         }
     }
+#if !UE_BUILD_SHIPPING
+    Meter(0);
+#endif
     bool bReadyForClothes=false;
     for (int32 Id:Order)
     {
         auto& Piece=Pieces[Id];
         const bool bForCharacter=Piece.bAnriModel==bAnri || (Piece.Tag!=24 && IsSchoolGarment(Piece.Outfit,Piece.Tag));
-        const bool bShow=bForCharacter && (Piece.Outfit<0 || Piece.Outfit==int32(bUniform)) &&
+        // Both views share the seated body, garment simulation and shoe meshes.
+        // Exclude only face, eyes, mouth, hair and headwear around the camera.
+        const int32 Tag=Piece.Tag;
+        const bool HeadPart=(Tag>=2 && Tag<=5) || Tag==16 || Tag==17 || Tag==24 || (Tag>=32 && Tag<=34);
+        const bool bShow=!(bDriverView && HeadPart) && bForCharacter && (Piece.Outfit<0 || Piece.Outfit==int32(bUniform)) &&
             !(bShoeless && (Piece.Tag==14 || Piece.Tag==26));
         if (Body->IsMeshSectionVisible(Id)!=bShow) { Body->SetMeshSectionVisible(Id,bShow); }
         if (!bShow) { continue; }
         const auto& S=Piece.Shape;
-        if (!Piece.Rows.IsEmpty() && bCompact!=Piece.bCompact)
+        const bool UseLOD=bCompact && !bDriverView && !Piece.Rows.IsEmpty();
+        if (UseLOD!=Piece.bCompact)
         {
-            Piece.bCompact=bCompact;
-            if (bCompact) BindSection(Id,Piece.Triangles);
+            Piece.bCompact=UseLOD;
+            if (UseLOD) { BindSection(Id,Piece.Triangles); }
+            else if (Piece.FullIndices.Num()) { BindSection(Id,Piece.FullIndices); }
             else
             {
                 TArray<int32> Original;
@@ -843,8 +1073,6 @@ void FAnzuRig::Pose(FName Name,float Dt,bool bUniform,bool bShoeless,int32 Shot,
                 BindSection(Id,Original);
             }
         }
-        const int32 Tag=Piece.Tag;
-
         const bool bUnder=Tag==1 || Tag==12 || Tag==25;
         const bool bHem=Tag==8 || Tag==10 || Tag==15 || Tag==23;
         const bool bSkirt=Riding>0.f && bHem;
@@ -942,6 +1170,12 @@ void FAnzuRig::Pose(FName Name,float Dt,bool bUniform,bool bShoeless,int32 Shot,
                         Piece.Weave[I].A>=Clothes[ClothId].Panels[1].First &&
                         Piece.Weave[I].A<Clothes[ClothId].Panels[3].First;
                     float Margin=bOffice?Piece.OfficeGap:Tag==22?.12f:Tag==10 || Tag==15?.34f:bHem?.245f:.14f;
+                    if (bArm && !bOffice) { Margin+=.17f; }
+                    if (!bArm && bHem && bUniform)
+                    {
+                        const float Flank=FMath::SmoothStep(9.5f,13.9f,FMath::Abs(Rest.Y));
+                        Margin+=(.35f+.48f*Flank)*FMath::SmoothStep(68.f,74.f,Rest.Z)*(1.f-FMath::SmoothStep(82.f,87.f,Rest.Z));
+                    }
                     if (bOffice && Tag==23)
                     {
                         const float Back=FMath::SmoothStep(-2.f,5.f,Rest.X);
@@ -1001,6 +1235,11 @@ void FAnzuRig::Pose(FName Name,float Dt,bool bUniform,bool bShoeless,int32 Shot,
                         LiftHem(Rest,Normal,P,N);
                         Margin+=.88f*Kick;
                     }
+                    if (SeatedDress>0.f && bHem && !bArm)
+                    {
+                        CoverLap(Rest,Normal,Tag,P,N);
+                        Margin+=.56f*SeatedDress;
+                    }
                     if (!Decoration && !(bAlice && Tag==7)) Contact.Fit(Rest,bArm,bHem || Tag==27,Margin,P,N);
                     if (Kick>0.f && Tag==21 && bArm)
                     {
@@ -1030,12 +1269,45 @@ void FAnzuRig::Pose(FName Name,float Dt,bool bUniform,bool bShoeless,int32 Shot,
                 Piece.N[Row]=FVector(N.GetSafeNormal());
             }
         });
+#if !UE_BUILD_SHIPPING
+        Meter(1,Tag,Size);
+#endif
         if (Piece.Uniform) { FitUniform(Piece,Dt); }
+        if (Driver && (Tag==1 || Tag==8 || Tag==21 || Tag==22))
+        {
+            for (int32 Row=0;Row<Size;++Row)
+            {
+                const auto& Source=S.Vertices[Piece.Original(Row)];
+                if (Source.Y<1.f) { continue; }
+                const float X=Source.X;
+                const float Length=FMath::Abs(X);
+                const float Cuff=FMath::SmoothStep(.26f,.427f,Length)*DriveBlend;
+                if (Cuff<=0.f) { continue; }
+                const int32 Hand=X>0.f?216:237;
+                const FVector Wrist(Joints[Hand].Position);
+                const FVector Along=(Wrist-FVector(Joints[Hand-2].Position)).GetSafeNormal();
+                const FVector Relative=Piece.P[Row]-Wrist;
+                const FVector Around=Relative-Along*Along.Dot(Relative);
+                if (Tag==1)
+                {
+                    if (Length<.45f && !bOffice)
+                    {
+                        const float Under=FMath::SmoothStep(.245f,.3f,Length)*(1.f-FMath::SmoothStep(.386f,.45f,Length));
+                        Piece.P[Row]-=DriveBlend*Under*.59f*Around;
+                    }
+                }
+                else
+                {
+                    Piece.P[Row]-=Cuff*(Along*(bAlice?4.7:bOffice?2.4:3.)+Around*(bAlice?.09:.069));
+                }
+            }
+        }
         if (bAlice && Tag==7) { PlaceAliceBow(Piece); }
         if (bUnder)
         {
-            for (int32 I=0;I<S.Count;++I)
+            for (int32 Row=0;Row<Size;++Row)
             {
+                const int32 I=Piece.Original(Row);
                 const auto& V=S.Vertices[I];
                 if ((Tag==12 || Tag==25) && V.Y<.25f)
                 {
@@ -1050,9 +1322,12 @@ void FAnzuRig::Pose(FName Name,float Dt,bool bUniform,bool bShoeless,int32 Shot,
                         Main=K;
                     }
                 }
-                Contact.Add(Tag,Skin.Joint[Main],FVector3f(V.Z*100.f,V.X*100.f,V.Y*100.f),FVector3f(Piece.P[I]));
+                Contact.Add(Tag,Skin.Joint[Main],FVector3f(V.Z*100.f,V.X*100.f,V.Y*100.f),FVector3f(Piece.P[Row]));
             }
         }
+#if !UE_BUILD_SHIPPING
+        Meter(2,Tag);
+#endif
         if (Piece.Tag!=4)
         {
             TArray<FColor> Cheeks;
@@ -1076,6 +1351,34 @@ void FAnzuRig::Pose(FName Name,float Dt,bool bUniform,bool bShoeless,int32 Shot,
             SubmitSection(Id,Cheeks);
             if (Tag==2) SmileLining(Id,Happy);
         }
+#if !UE_BUILD_SHIPPING
+        Meter(3,Tag);
+#endif
     }
-    if (!bAnri) { SeparateHair(bUniform,Dt,Squat); }
+    if (!bAnri && !bDriverView) { SeparateHair(bUniform,Dt,Squat); }
+#if !UE_BUILD_SHIPPING
+    if (bMeter)
+    {
+        Meter(4);
+        if (++Count==120)
+        {
+            for (int32 J=0;J<36;++J)
+            {
+                const auto& Row=Parts[J];
+                if (Row[0]+Row[1]+Row[2]>12.)
+                {
+                    UE_LOG(LogTemp,Display,TEXT("POSE tag=%d v=%.0f skin=%.3f fit=%.3f submit=%.3f"),J,Row[3]/Count,Row[0]/Count,Row[1]/Count,Row[2]/Count);
+                }
+            }
+            UE_LOG(LogTemp,Display,TEXT("POSE summary compact=%d rig=%.3f skin=%.3f fit=%.3f submit=%.3f hair=%.3f"),int32(bCompact),Times[0]/Count,Times[1]/Count,Times[2]/Count,Times[3]/Count,Times[4]/Count);
+            FMemory::Memzero(Times);
+            FMemory::Memzero(Parts);
+            Count=0;
+        }
+    }
+#endif
+    if (bDriverView && Body->GetNumSections()>Pieces.Num() && Body->IsMeshSectionVisible(Pieces.Num()))
+    {
+        Body->SetMeshSectionVisible(Pieces.Num(),false);
+    }
 }

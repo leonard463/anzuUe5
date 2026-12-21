@@ -229,7 +229,7 @@ SpecOut=.204;
         ('Verge',[25,103,104],8,5.6,(1.,1.,1.),.42,'tone=lerp(float3(.039,.069,.014),float3(.123,.172,.044),smoothstep(.035,.235,pigment.g))*(.82+.37*broad.b);',None),
         ('Deck',[0],0,1.8,(1.12,1.1,1.02),.49,'tone=lerp(tone,float3(.36,.34,.31)*Tint.rgb,.32);',None),
         ('Gravel',[7],0,1.06,(1.22,1.04,.88),.66,'tone=lerp(tone,float3(.315,.209,.141)*Tint.rgb,.36);',None),
-        ('Pavers',[107],5,1.76,(1.37,1.29,1.31),.55,'',None)]:
+        ('Pavers',[107],6,2.95,(.98,.965,.93),.32,mineral,None)]:
         name=scans[scan]
         layers=dict(Tint='@VertexColor',ColorMap=name+'_Diffuse',SlopeMap=name+'_nor_dx',
                     ArmMap=name+'_arm',Patina='YamateWear')

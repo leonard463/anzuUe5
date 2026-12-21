@@ -54,6 +54,22 @@ namespace AnzuLoading
         {
             for (const auto& Id:Plan->GetArrayField(TEXT("retire"))) Retired[int32(Id->AsNumber())]=true;
             TSet<FString> Buildings;
+            if (Plan->HasField(TEXT("traffic")))
+            {
+                for (const auto& Entry:Plan->GetArrayField(TEXT("library")))
+                {
+                    const FString Key=Entry->AsString();
+                    if (Key.StartsWith(TEXT("SM_Yamate_"))) { Buildings.Add(Key); }
+                }
+                for (const auto& Entry:Plan->GetArrayField(TEXT("traffic")))
+                {
+                    const auto& Record=Entry->AsObject();
+                    const FString Coat=Record->GetStringField(TEXT("paint"));
+                    if (!Coat.IsEmpty()) { Buildings.Add(TEXT("MI_Bluff_")+Coat); }
+                    FString Print;
+                    if (Record->TryGetStringField(TEXT("wrap"),Print)) { Buildings.Add(TEXT("M_Vinyl_")+Print); }
+                }
+            }
             for (const auto& Entry:Plan->GetArrayField(TEXT("groups")))
             {
                 const auto& Group=Entry->AsObject();

@@ -76,7 +76,7 @@ struct FAnzuPair
     {
         const auto& Setup=AnzuPair::Shots[Shot];
         const FVector Aim=Focus();
-        const float Width=Shot==AnzuPair::Jacks?148.f:Shot==AnzuPair::Ride?56.f:65.f;
+        const float Width=Shot==AnzuPair::Jacks?148.f:Shot==AnzuPair::Sanwei?95.f:Shot==AnzuPair::Ride?56.f:65.f;
         const float Distance=FMath::Max(Setup.Distance,Width/(.348f*FMath::Max(.35f,Aspect)));
         const FCollisionQueryParams Test(SCENE_QUERY_STAT(AnzuPairLens),false,Owner);
         const auto Lens=FCollisionShape::MakeSphere(6.f);
@@ -96,6 +96,13 @@ void AAnzuWalker::TogglePhoto()
 {
     if (Pair) LeavePair(true);
     else SwitchPhoto(!bPhoto);
+}
+
+FTransform AAnzuWalker::GuestHead() const
+{
+    if (!Pair || !Guest || !Guest->IsVisible()) return FTransform::Identity;
+    Pair->Partner.ClearStaleMotion();
+    return Pair->Partner.JointWorld(128);
 }
 
 FVector AAnzuWalker::PairFocus() const
@@ -223,7 +230,8 @@ void AAnzuWalker::TickPair(APlayerController* PC,FVector2D Input,bool bRun,float
         }
         Rig->LookAt(bGaze,View->GetComponentLocation());
         Both.Partner.LookAt(bGaze,View->GetComponentLocation());
-        const FName Base=Both.Shot==AnzuPair::Jacks?TEXT("pose10"):Both.Shot<=AnzuPair::Heart?TEXT("sit"):TEXT("idle");
+        const FName Base=Both.Shot==AnzuPair::Sanwei?TEXT("noseFan"):Both.Shot==AnzuPair::Jacks?TEXT("pose10"):
+            Both.Shot<=AnzuPair::Heart?TEXT("sit"):TEXT("idle");
         const float Phase=FMath::Max(0.f,T-.48f);
         Rig->Pose(Base,Dt,bUniform,bNoShoes,Both.Shot,Phase);
         Both.Partner.Pose(Base,Dt,bAnriUniform,bOtherNoShoes,Both.Shot,Phase);

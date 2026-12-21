@@ -1,4 +1,5 @@
 #include "AnzuGameMode.h"
+#include "AnzuDrive.h"
 #include "AnzuVending.h"
 #include "AnzuPair.h"
 #include "AnzuMenu.h"
@@ -83,6 +84,7 @@ void AAnzuWalker::InitJourney()
 void AAnzuWalker::EndPlay(const EEndPlayReason::Type Reason)
 {
     if (Map && Menu && !Loading && !ReviewStep && !BootFrame && !bVisiting && !Menu->InTitle()) Menu->Remember();
+    if (InVehicle()) { Map->Fleet->Quiet(); }
     if (auto* Viewport=GetWorld()->GetGameViewport()) Viewport->bDisableWorldRendering=false;
     Loading.Reset();
     TitleAssets.Reset();
@@ -99,7 +101,8 @@ TSharedPtr<FJsonObject> AAnzuWalker::Snapshot() const
     TArray<TSharedPtr<FJsonValue>> Values;
     for (const auto& Name:(bSeaside?OpenDoors:Map->Opened())) Values.Add(MakeShared<FJsonValueString>(Name));
     Root->SetArrayField(TEXT("openDoors"),Values);
-    const FVector Where=ClimbAge>=0?StartClimb:Feet();
+    FVector Where=ClimbAge>=0?StartClimb:Feet();
+    if (InVehicle() && !Map->Fleet->GetExit(*this,Where)) { Where=Map->Fleet->Outside; }
     Root->SetBoolField(TEXT("coast"),bSeaside);
     Root->SetBoolField(TEXT("night"),bNight);
     Root->SetBoolField(TEXT("anri"),bAnri);
@@ -209,6 +212,11 @@ void AAnzuWalker::ChangeOutfit()
 
 void AAnzuWalker::Command(FName Cmd)
 {
+    if (InVehicle())
+    {
+        if (Cmd==TEXT("title") || Cmd==TEXT("visit") || Cmd==TEXT("excursion")) { Map->Fleet->Finish(*this); }
+        else if (Cmd!=TEXT("photo") && Cmd!=TEXT("quality") && Cmd!=TEXT("upscale") && Cmd!=TEXT("exit")) { return; }
+    }
     if (Cmd==TEXT("guestSchool") || Cmd==TEXT("guestOffice"))
     {
         if (bPhoto && !bScopeMode && !bAnri && !bSwitchPending)
@@ -223,7 +231,8 @@ void AAnzuWalker::Command(FName Cmd)
     {
         if (Cmd==FName(AnzuPair::Shots[I].Command)) { SelectPair(I); return; }
     }
-    if (Pair && (Cmd==TEXT("idle") || Id.StartsWith(TEXT("pose")) || Cmd==TEXT("jacks") || Cmd==TEXT("bunny"))) LeavePair(false);
+    const bool bDance=Cmd==TEXT("noseFan") || Cmd==TEXT("flowerHands");
+    if (Pair && (bDance || Cmd==TEXT("idle") || Id.StartsWith(TEXT("pose")) || Cmd==TEXT("jacks") || Cmd==TEXT("bunny"))) LeavePair(false);
     if (Cmd == TEXT("excursion"))
     {
         if (Vending) Vending->End();
@@ -271,6 +280,7 @@ void AAnzuWalker::Command(FName Cmd)
             if (Cmd==TEXT("bunny")) Media->Say(TEXT("bunnyStart"));
         }
         else if (Cmd==TEXT("jacks")) Motion=TEXT("pose10");
+        else if (bDance && ClimbAge<0 && Slide<0) Motion=Cmd;
         else if (Id.StartsWith(TEXT("pose")) && Id.Mid(4).IsNumeric() && FCString::Atoi(*Id.Mid(4))<=10)
         {
             Motion=Cmd;
@@ -281,6 +291,41 @@ void AAnzuWalker::Command(FName Cmd)
 
 void AAnzuWalker::SwitchPhoto(bool bOn,bool bScope)
 {
+    if (InVehicle())
+    {
+        auto& Fleet=*Map->Fleet;
+        bPhoto=Menu->bPhoto=bOn;
+        Menu->bCanInvite=bScopeMode=bGrid=false;
+        const bool Approach=Fleet.Phase==EAnzuDriveState::Approach;
+        const bool Driving=Fleet.Phase==EAnzuDriveState::Run;
+        if (bOn)
+        {
+            Fleet.Quiet();
+            View->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
+            if (Driving && Fleet.View!=EAnzuView::Chase)
+            {
+                TGuardValue<EAnzuView> SavedView(Fleet.View,EAnzuView::Chase);
+                TGuardValue<double> SavedGaze(Fleet.Gaze,32.);
+                TGuardValue<double> SavedPitch(Fleet.Pitch,0.);
+                Fleet.Camera(*this,FAnzuDriverInput{},1.,0.);
+            }
+            PhotoStart=View->GetComponentTransform();
+            Zoom=42.f;
+            if (Driving) { Fleet.Driver(*this,1.,0.); }
+        }
+        else if (Approach)
+        {
+            View->AttachToComponent(Boom,FAttachmentTransformRules::SnapToTargetNotIncludingScale,USpringArmComponent::SocketName);
+            View->SetFieldOfView(Fleet.WalkingFOV);
+            UpdateView();
+        }
+        else
+        {
+            if (Driving) { Fleet.Driver(*this,1.,0.); }
+            Fleet.Camera(*this,FAnzuDriverInput{},Fleet.Transfer,0.);
+        }
+        return;
+    }
     auto* Motor=GetCharacterMovement();
     if (!bOn) ClearPair();
     bPhoto=bOn;
@@ -326,8 +371,8 @@ void AAnzuWalker::Shutter()
 
 void AAnzuWalker::Fly(APlayerController* PC,FVector2D Stick,bool bRun,float Dt)
 {
-    auto Tap=[&](FKey Key){return PC->WasInputKeyJustPressed(Menu->Key(Key));};
-    auto Held=[&](FKey Key){return PC->IsInputKeyDown(Menu->Key(Key));};
+    auto Tap=[&](FKey Key){return Menu->Press(PC,Key);};
+    auto Held=[&](FKey Key){return Menu->Held(PC,Key);};
     float DX,DY;
     Menu->MouseDelta(PC,DX,DY);
     auto Rot=View->GetComponentRotation();
@@ -341,10 +386,14 @@ void AAnzuWalker::Fly(APlayerController* PC,FVector2D Stick,bool bRun,float Dt)
         Axis.Z=int32(Held(EKeys::SpaceBar))-int32(Held(EKeys::C));
         Eye+=Axis.GetSafeNormal()*(bRun?1200:310)*Dt;
     }
-    Zoom=FMath::Clamp(Zoom-PC->GetInputAnalogKeyState(EKeys::MouseWheelAxis)*3.f,5.f,95.f);
+    Zoom=FMath::Clamp(Zoom-(PC->GetInputAnalogKeyState(EKeys::MouseWheelAxis)+Menu->Pad.Zoom)*3.f,5.f,95.f);
     if (Tap(EKeys::E)) bGaze=!bGaze;
     if (Tap(EKeys::X)) bGrid=!bGrid;
-    if (Tap(EKeys::L) && !bScopeMode) Rot=(PairFocus()-Eye).Rotation();
+    if (Tap(EKeys::L) && !bScopeMode)
+    {
+        const FVector Focus=InVehicle()?Rig->JointWorld(128).GetLocation()-FVector(0.,0.,12.):PairFocus();
+        Rot=(Focus-Eye).Rotation();
+    }
     if (Tap(EKeys::R)) { Zoom=bScopeMode?19:42; Eye=PhotoStart.GetLocation(); Rot=PhotoStart.Rotator(); }
     int32 W,H;
     PC->GetViewportSize(W,H);

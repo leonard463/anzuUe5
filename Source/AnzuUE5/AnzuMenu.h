@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "InputCoreTypes.h"
 #include "AnzuGraphics.h"
+#include "AnzuPad.h"
 
 class AHUD;
 class APlayerController;
@@ -31,6 +32,11 @@ public:
     float LoadingFraction = -1.f;
     FString LoadingStage, LoadingCount;
     bool bRTSupported = false;
+    FAnzuPad Pad;
+    bool Press(APlayerController* PC,FKey K) const;
+    bool Held(APlayerController* PC,FKey K) const;
+    FString Hint(FKey K) const;
+    float EngineVolume=.38f;
     float Sensitivity = 1.f;
     void MouseDelta(APlayerController* PC,float& X,float& Y) const;
 #if !UE_BUILD_SHIPPING

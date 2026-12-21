@@ -390,9 +390,10 @@ float3 bump=float3(wave.x,wave.y,0.);
                   TEXT("M_YamateBrickBond"),TEXT("M_Bluff_Timber"),TEXT("M_Bluff_Plaster"),TEXT("M_Bluff_Roof"),
                   TEXT("M_Bluff_Anodized"),TEXT("M_YamateBlueTile"),TEXT("M_YamateFlashing"),TEXT("M_YamateShutteredConcrete")})
             if (!Coat(Id,Wood)) return 4;
+        // Office garments are instances of the twill, poplin and nylon
+        // parents below. Only masters own a material graph.
         for (auto* Id:{TEXT("M_Solid_a_Jersey"),TEXT("M_Solid_a_Poplin"),TEXT("M_Solid_a_Twill"),TEXT("M_Solid_V_Satin"),
                   TEXT("M_Solid_V_Poplin"),TEXT("M_Solid_V_Twill"),TEXT("M_Solid_V_Jersey"),TEXT("M_Solid_V_Satin_Oxide"),
-                  TEXT("OfficeTwill"),TEXT("OfficePoplin"),TEXT("OfficeSilk"),TEXT("OfficeNylon"),
                   TEXT("M_Nylon_a_Jersey_12"),TEXT("M_Nylon_a_Jersey_25")})
             if (!Coat(Id,Fabric)) return 5;
         if (!Coat(TEXT("M_AnriHair"),Hair) || !Coat(TEXT("M_Bluff_Clearcoat"),Auto) ||

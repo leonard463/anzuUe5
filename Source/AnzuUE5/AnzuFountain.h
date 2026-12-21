@@ -17,6 +17,7 @@ class ANZUUE5_API AAnzuFountain : public AActor
 public:
     AAnzuFountain();
     int32 WaterQuality=3;
+    float WaterDepthAt(const FVector& Contact) const;
     void Setup(AAnzuDistrict* Map,const TSharedPtr<FJsonObject>& Scene);
     virtual void Tick(float DeltaSeconds) override;
 

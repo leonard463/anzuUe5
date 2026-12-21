@@ -1,7 +1,7 @@
 param(
     [switch]$RefreshCity,
     [string]$EngineRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\unreal')),
-    [ValidateSet('Doctor','Editor','Scenery','Look','Materials','Geometry','House','Street','City','Climate','Mirrors','Media','Assets','Facades','Weathering','Review','Controls','Vending','Play','Package')][string]$Task='Doctor'
+    [ValidateSet('Doctor','Editor','Scenery','Look','Materials','Geometry','House','Street','City','Climate','Mirrors','Media','Steps','Slides','Assets','Facades','Weathering','Review','Controls','Driving','Vending','Play','Package')][string]$Task='Doctor'
 )
 $ErrorActionPreference='Stop'
 $project=(Resolve-Path -LiteralPath "$PSScriptRoot\..").Path
@@ -89,6 +89,10 @@ if($Task -in @('Scenery','Materials','Assets') -or !(Test-Path "$project\Content
     Invoke-AnzuEditorJob 'Meadow' @('-run=pythonscript',('-script="'+$PSScriptRoot+'\Meadow.py"'))
     if(!(Select-String -LiteralPath "$log\Meadow.log" -SimpleMatch 'Anzu meadow trail ready' -Quiet)){throw 'Meadow material generation failed'}
 }
+if($Task -in @('Scenery','Materials','Facades','Assets') -or !(Test-Path "$project\Content\Anzu\Materials\M_AnzuBathWater.uasset") -or !(Test-Path "$project/Content/Anzu/Materials/M_AnzuClothDrop.uasset") -or !(Test-Path "$project/Content/Anzu/Materials/M_AnzuBathMist.uasset")){
+    Invoke-AnzuEditorJob 'BathWater' @('-run=pythonscript',('-script="'+$PSScriptRoot+'\BathWater.py"'))
+    if(!(Select-String -LiteralPath "$log\BathWater.log" -SimpleMatch 'Anzu bath steam ready' -Quiet) -or (Select-String -LiteralPath "$log\BathWater.log" -SimpleMatch 'Failed to compile Material' -Quiet)){throw 'Bath water material generation failed'}
+}
 if($Task -eq 'Scenery'){return}
 if($applyLook -or $Task -in @('Look','Weathering') -or !(Test-Path "$project\Content\Anzu\Materials\M_IzuJune.uasset") -or !(Test-Path "$project\Content\Anzu\Materials\M_CascadeSheet.uasset")){
     $python=$env:ANZU_NUMPY_PYTHON
@@ -104,9 +108,32 @@ if($Task -in @('Look','Weathering')){Update-AnzuClimate;return}
 if($Task -eq 'Media' -or !(Test-Path "$project\Content\Anzu\Materials\M_Petals.uasset") -or (Get-AnzuAssetCount 'Sound' 'S_*.uasset') -lt 28 -or (Get-AnzuAssetCount 'Sound' 'S_anri_*.uasset') -lt 14){
     Invoke-AnzuEditorJob 'WalkMedia' @('-run=pythonscript',('-script="'+$PSScriptRoot+'\WalkMedia.py"'))
 }
-if($Task -eq 'Media'){return}
+if($Task -eq 'Steps' -or (Get-AnzuAssetCount 'Sound' 'S_step_*.uasset') -lt 76){
+    $clips=@(Get-ChildItem -LiteralPath "$project\Art\Sound" -Filter 'step_*.wav' -File)
+    if($clips.Count -ne 76){throw 'Prepare the 76 footstep samples with Tools/Footsteps.py first.'}
+    Invoke-AnzuEditorJob 'StepSound' @('-run=pythonscript',('-script="'+$PSScriptRoot+'\WalkMedia.py"'),'-StepsOnly')
+    if((Get-AnzuAssetCount 'Sound' 'S_step_*.uasset') -lt 76){throw 'Incomplete footstep import'}
+}
+if($Task -eq 'Steps' -or (Get-AnzuAssetCount 'Sound' 'S_wade_*.uasset') -lt 8){
+    $clips=@(Get-ChildItem -LiteralPath "$project\Art\Sound" -Filter 'wade_*.wav' -File)
+    if($clips.Count -ne 8){throw 'Prepare the 8 water contacts with Tools/Wading.py first.'}
+    Invoke-AnzuEditorJob 'WadeSound' @('-run=pythonscript',('-script="'+$PSScriptRoot+'\WalkMedia.py"'),'-WadeOnly')
+    if((Get-AnzuAssetCount 'Sound' 'S_wade_*.uasset') -lt 8){throw 'Incomplete water contact import'}
+}
+if($Task -eq 'Slides' -or (Get-AnzuAssetCount 'Sound' 'S_slide_*.uasset') -lt 24){
+    $clips=@(Get-ChildItem -LiteralPath "$project\Art\Sound" -Filter 'slide_*.wav' -File)
+    if($clips.Count -ne 24){throw 'Prepare the 24 slide samples with Tools/Slides.py first.'}
+    Invoke-AnzuEditorJob 'SlideSound' @('-run=pythonscript',('-script="'+$PSScriptRoot+'\WalkMedia.py"'),'-SlidesOnly')
+    if((Get-AnzuAssetCount 'Sound' 'S_slide_*.uasset') -lt 24){throw 'Incomplete slide import'}
+}
+if($Task -in @('Steps','Slides','Media')){return}
 if($Task -in @('Materials','Assets') -or (Get-AnzuAssetCount 'Materials' 'M_Anri*.uasset') -ne 3 -or (Get-AnzuAssetCount 'Materials' 'Office*.uasset') -ne 4){
     Invoke-AnzuEditorJob 'AnriMaterials' @('-run=pythonscript',('-script="'+$PSScriptRoot+'\AnriMaterials.py"'))
+}
+if($Task -in @('Materials','Assets') -or (Get-AnzuAssetCount 'Anime' 'MI_Anime*.uasset') -lt 4 -or (Get-AnzuAssetCount 'Anime' 'MF_*.uasset') -lt 4 -or (Get-AnzuAssetCount 'Anime' 'M_Anime*.uasset') -lt 3 -or !(Test-Path "$project\Content\Anzu\Anime\T_FaceSDF_Neutral.uasset")){
+    Invoke-AnzuEditorJob 'Anime' @('-run=pythonscript',('-script="'+$PSScriptRoot+'\Anime.py"'))
+    if(!(Select-String -LiteralPath "$log\Anime.log" -SimpleMatch 'Anime ready materials' -Quiet)){throw 'Character material generation failed'}
+    if(Select-String -LiteralPath "$log\Anime.log" -SimpleMatch 'Failed to compile Material' -Quiet){throw 'Character shader error'}
 }
 if($Task -eq 'Materials'){Update-AnzuClimate;return}
 if((Get-AnzuAssetCount 'Sound' 'S_vend_*.uasset') -ne 5){
@@ -149,6 +176,11 @@ $planIndex=Join-Path $project 'Content\AnzuData\Yamate.json'
 $cityReady=Test-Path -LiteralPath $planIndex
 if($cityReady) {
     $plan=Get-Content -LiteralPath $planIndex -Raw -Encoding UTF8 | ConvertFrom-Json
+    if(!$plan.motors -or !$plan.traffic -or !$plan.lanes){$cityReady=$false}
+    foreach($name in @('AnriSchool','AnriOffice','AnzuSchool','AnzuAlice','AnriDisc','AnzuDisc')){
+        if(!(Test-Path -LiteralPath "$project\Content\Anzu\Architecture\M_Vinyl_$name.uasset") -or
+           !(Test-Path -LiteralPath "$project\Content\Anzu\Textures\T_Vinyl_$name.uasset")){$cityReady=$false}
+    }
     foreach($key in $plan.coats.PSObject.Properties.Name) {
         if(!(Test-Path -LiteralPath "$project\Content\Anzu\Architecture\MI_Bluff_$key.uasset")){$cityReady=$false;break}
     }
@@ -166,6 +198,7 @@ if($RefreshCity -or $Task -in @('City','Assets') -or !$cityReady){
     } finally { $env:PYTHONPATH=$previousPath }
     Invoke-AnzuEditorJob 'YamateSurfaces' @('-run=pythonscript',('-script="'+$PSScriptRoot+'\Yamate\Glazes.py"'))
     if(!(Select-String -LiteralPath "$log\YamateSurfaces.log" -SimpleMatch 'Yamate surfaces ready:' -Quiet)){throw 'Yamate finishes incomplete'}
+    if(!(Select-String -LiteralPath "$log\YamateSurfaces.log" -SimpleMatch 'Yamate vinyl ready:' -Quiet)){throw 'Vehicle prints incomplete'}
     Invoke-AnzuEditorJob 'YamatePlan' @('-run=AnzuBake','-AnzuPlan')
     if(!(Select-String -LiteralPath "$log\YamatePlan.log" -SimpleMatch 'Anzu geometry saved:' -Quiet)){throw 'Yamate bake incomplete'}
     Copy-Item -LiteralPath "$project\Intermediate\YamatePlan\Yamate.json" -Destination $planIndex -Force
@@ -173,6 +206,35 @@ if($RefreshCity -or $Task -in @('City','Assets') -or !$cityReady){
     if($Task -eq 'City'){return}
 }
 else { Update-AnzuClimate }
+if($Task -eq 'Driving'){
+    New-Item -ItemType Directory -Path "$project\Saved\Review\Drive" -Force | Out-Null
+    $driveArgs=@('-game','-windowed','-AnzuReview','-AnzuDriveReview','-NoLoadingScreen')
+    $checkArgs=$driveArgs+@('-AnzuDetail=0','-ResX=800','-ResY=450')
+    $vehicleErrors='Error: DRIVE|Missing vehicle mesh|Missing vinyl material|Failed to compile Material'
+    Invoke-AnzuEditorJob 'DriveDynamics' ($checkArgs+'-DriveDynamics')
+    if(!(Select-String -LiteralPath "$log\DriveDynamics.log" -SimpleMatch 'DYNAMICS complete' -Quiet) -or
+        @(Select-String -LiteralPath "$log\DriveDynamics.log" -Pattern 'DYNAMICS .+ ok=1 ').Count -ne 10 -or
+        (Select-String -LiteralPath "$log\DriveDynamics.log" -Pattern $vehicleErrors -Quiet)){
+        throw 'Vehicle handling checks failed'
+    }
+    Invoke-AnzuEditorJob 'DriveSurvey' ($checkArgs+@('-DriveSurvey','-DriveTicks=10000'))
+    $vehicles=(Get-Content -LiteralPath $planIndex -Raw -Encoding UTF8 | ConvertFrom-Json).traffic.Count
+    if(!(Select-String -LiteralPath "$log\DriveSurvey.log" -SimpleMatch 'SURVEY complete' -Quiet) -or
+        @(Select-String -LiteralPath "$log\DriveSurvey.log" -Pattern 'SURVEY \d+ .+ found=').Count -ne $vehicles -or
+        (Select-String -LiteralPath "$log\DriveSurvey.log" -Pattern $vehicleErrors -Quiet)){
+        throw 'Parking or route checks failed'
+    }
+    Invoke-AnzuEditorJob 'DriveReview' ($driveArgs+@('-ResX=1280','-ResY=720','-AnzuDetail=2'))
+    if(!(Select-String -LiteralPath "$log\DriveReview.log" -SimpleMatch 'DRIVE review complete' -Quiet) -or
+        @(Select-String -LiteralPath "$log\DriveReview.log" -Pattern 'DRIVE .+ exited=1').Count -ne 11 -or
+        @(Select-String -LiteralPath "$log\DriveReview.log" -Pattern 'DRIVE .+ knuckle=').Count -ne 44 -or
+        @(Select-String -LiteralPath "$log\DriveReview.log" -Pattern 'DRIVE .+ blocked=0 auto=1').Count -ne 8 -or
+        !(Select-String -LiteralPath "$log\DriveReview.log" -Pattern 'DRIVE Chair speed=[1-9].+ blocked=0 auto=0 nitro=1\.00' -Quiet) -or
+        (Select-String -LiteralPath "$log\DriveReview.log" -Pattern $vehicleErrors -Quiet)){
+        throw 'Vehicle checks failed'
+    }
+    return
+}
 if($Task -eq 'Vending'){
     New-Item -ItemType Directory -Path "$project\Saved\Review" -Force | Out-Null
     Invoke-AnzuEditorJob 'VendChecks' @('-game','-ResX=1600','-ResY=900','-windowed','-AnzuReview','-AnzuVendingReview','-AnzuDetail=2','-NoLoadingScreen')
@@ -195,6 +257,7 @@ if($Task -eq 'Play'){
 if($Task -eq 'Package'){
     & "$batch\RunUAT.bat" BuildCookRun "-project=$file" -noP4 -utf8output -unattended -platform=Win64 -clientconfig=Shipping -map=/Engine/Maps/Entry -build -cook -stage -pak -iostore -nodebuginfo -archive "-archivedirectory=$project\Playable"
     if($LASTEXITCODE -ne 0){throw 'Windows packaging failed'}
+    Copy-Item -LiteralPath "$project\Build\VehicleAudio.txt" -Destination "$project\Playable\Windows\VehicleAudio.txt" -Force
     Copy-Item -LiteralPath "$project\Build\GSI.txt" -Destination "$project\Playable\Windows\GSI.txt" -Force
     Get-ChildItem -LiteralPath "$project\Playable" -Recurse -Filter 'AnzuUE5.exe'|ForEach-Object FullName
 }

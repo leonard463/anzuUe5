@@ -300,10 +300,16 @@ def cup(p,r=.046,h=.075,m=120):
 def kitchen_trim(raw,old):
     result=[]
     for m,idx in old:
+        if m in (73,71,128):
+            # Remove the enamel wall units and tiled backing above the
+            # worktop on the west wall. Keep the opposite cabinet run.
+            pts=raw[idx,:3]*(-1,1,-1)
+            west=(pts[:,:,0]<-13.77)&(pts[:,:,1]>.921)&(pts[:,:,2]>.85)&(pts[:,:,2]<5.62)
+            idx=idx[~west.all(1)]
         if m==94:
             x,h,d=(raw[idx,:3].mean(axis=1)*(-1,1,-1)).T
             idx=idx[~((d>8.82)&(d<9.88)&(x<-13.12)&(h<.99))]
-        result.append((m,idx))
+        if len(idx):result.append((m,idx))
     return raw,result
 
 
@@ -467,7 +473,25 @@ def reveal_cut(raw,groups,limits,materials):
     return np.concatenate(points),output
 
 
+def close_hall_headers(raw,groups):
+    # Two walnut surrounds share the x=-1.80 partition. Their cap is at
+    # 2.511 m but the original plaster was cut for a 2.81 m opening.
+    # Move the bevel with the soffit, preserving UVs and both wall faces.
+    raw=raw.copy()
+    x,h,d=-raw[:,0],raw[:,1],-raw[:,2]
+    plaster=np.zeros(len(raw),bool)
+    for mat,tri in groups:
+        if mat==143:plaster[tri]=True
+    lower=plaster&(abs(x+1.8)<.106)&(abs(h-2.81)<.004)
+    for lo,hi in ((.7835,3.2165),(6.9943,12.7137)):
+        ends=lower&(d>lo-.004)&(d<hi+.004)
+        assert ends.any() and np.ptp(d[ends])>hi-lo-.006
+        raw[ends,1]-=.308  # 8 mm engagement in the crown, clear of the opening
+    return raw,groups
+
+
 def rear_reveals(raw,groups,shell):
+    if shell:raw,groups=close_hall_headers(raw,groups)
     height=4.32 if shell else 0.
     for cx,w,b,t in rear_windows:
         raw,groups=reveal_cut(raw,groups,
@@ -1004,6 +1028,9 @@ def library_trim(raw,old):
     """Preserve the original green upholstery, but detach the reading chair.
     Its new component carries collision and slides when someone takes the seat.
     """
+    # The rail and end post came from the full 25.7 m corridor. The
+    # plaster on the stair side ends at house x=6.109. Clip only that run.
+    raw,old=reveal_cut(raw,old,((-11.1,-.012,-6.70),(-6.075,2.85,-6.55)),{OAK,WAL})
     desk,chair=[],[]
     for mat,idx in old:
         p=raw[idx,:3]*(-1,1,-1)

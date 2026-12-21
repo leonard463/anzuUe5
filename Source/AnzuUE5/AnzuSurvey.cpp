@@ -933,7 +933,7 @@ namespace AnzuSurvey
         void Slope(AAnzuDistrict* Map,const FTransform& Crossing)
         {
             FJoinery Utility;
-            const V Poles[]={{2.32,2.236,.316},{11.6,2.293,1.461},{28.27,2.211,3.648}};
+            const V Poles[]={{2.32,2.7235,.109},{11.6,2.7075,.475},{28.27,2.6835,3.204}};
             Transformer(Utility,Poles[1]);
             for (const V& Pole:Poles)
             {
@@ -973,7 +973,7 @@ namespace AnzuSurvey
                     },6,.78);
                 }
             }
-            const V Post(-.63,4.437,0.);
+            const V Post(-.535,4.3955,.082);
             for (int32 K=0;K<2;++K)
             {
                 Utility.Bend(ParkIron,18,.012,[&](double T)
@@ -991,20 +991,6 @@ namespace AnzuSurvey
                 Drain(Road,V(-.289,D,.004),Y);
             }
             Drain(Road,V(-3.375,6.087,.004),Y);
-            for (int32 K=0;K<2;++K)
-            {
-                const V Bottom=V(2.457,4.005,.76+K*.697);
-                Road.Pipe(Iron,Bottom-Y*.019,Bottom-Y*.026,.18,22,-1.,.5,true);
-                for (int32 J=1;J<=5;++J)
-                {
-                    Road.Hoop(CastIron,Bottom-Y*.04,X*(J*.034),Z*(J*.034),.004,18);
-                }
-                for (int32 J=0;J<5;++J)
-                {
-                    const V End=Bottom-Y*.045;
-                    Road.Pipe(CastIron,End,End+(X*FMath::Cos(J*2.*Pi/5.)+Z*FMath::Sin(J*2.*Pi/5.))*.183,.005);
-                }
-            }
             Road.Place(Map,Crossing,34.);
         }
 

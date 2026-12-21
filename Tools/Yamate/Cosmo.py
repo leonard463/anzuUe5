@@ -78,10 +78,6 @@ def wheel(k):
     for i in range(21):fixed.box(73,(-9.51,-20+i*2,4.69),(.238,.171,3.11))
     k.put(fixed,base,yaw,range_m=0)
     k.put(ring,hub,yaw,range_m=0,shadow=False)
-    for i in range(16):
-        if i in [3,4,7,12]:continue
-        k.put(['Auto_Hybrid','Auto_Touring','Auto_Kei','Auto_Grand'][i%4],(322.75+i*3.5,129.7,-8.13),90 if i%3 else -90,range_m=624,shadow=False,slot=['Pearl','Carbon','Pewter','Quartz'][i%4])
-        k.put(['Glass_Hybrid','Glass_Touring','Glass_Kei','Glass_Grand'][i%4],(322.75+i*3.5,129.7,-8.13),90 if i%3 else -90,range_m=624,shadow=False)
     skyline(k)
 
 def skyline(k):

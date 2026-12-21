@@ -8,13 +8,17 @@ def pavement(t):
     k.palette('Bank',175,(.415,.441,.269),.895)
     k.palette('Gravel',163,(.784,.741,.644),.873)
     k.palette('BluffGrass',104,(.726,.886,.651),.87)
-    k.palette('Clinker',107,(.569,.434,.348),.801)
+    k.palette('WalkConcrete',79,(.812,.793,.731),.791)
     k.palette('Channel',79,(.446,.444,.397),.762)
     k.palette('CutStone',77,(.829,.783,.648),.782)
     k.palette('Understory',175,(.494,.403,.296),.92)
     k.palette('ChapelStone',108,(.847,.837,.766),.82)
     # The walled garden holds a separate raised lawn and its existing collision.
     core=rect(-90.31,-365.97,-51.48,-299.1).difference(rect(-53.72,-312.87,-51.3,-309.37))
+    # Keep street-level turf out of the raised garden, including both
+    # shoulders of the gate stairs. The opening itself remains walkable.
+    core=joined([core,rect(-90.31,-299.18,-72.39,-296.47),
+                rect(-69.33,-299.18,-51.48,-296.47)])
     inside=clean(site.difference(core))
     paving=joined(t.walks)
     terrace=joined(t.plazas)
@@ -32,7 +36,7 @@ def pavement(t):
         (joined(t.tactile).difference(t.kerb),'Dimple',.94),
         (t.asphalt,105,.78),(t.gutter,'Channel',1.06),(t.kerb,77,.94),
         (street,79,.83),(terrace,'CutStone',.98),(sill,'ChapelStone',.95),
-        (paving,27,1.17),(hardedged,163,1.19),(t.verge,'Clinker',1.15),
+        (paving,'ChapelStone',1.17),(hardedged,163,1.19),(t.verge,'WalkConcrete',1.15),
         (lots,105,1.186),(beds,'Understory',1.05),(back,'Bank',.8),
         (inside,'Moss',.82)]
     # Unioning every boundary and the elevation sampling grid *before* triangulation
@@ -53,6 +57,8 @@ def pavement(t):
     # Constrain the parking apron at Ishikawacho to its four grade breaks.
     borders.extend(Line([(x,-285.),(x,-273.)])for x in (-30.01,-27.9,-26.8,-25.4,-23.8,-22.512,-21.424,-20.338))
     borders.extend(Line([(-32.,y),(-14.,y)])for y in (-284.19,-282.8,-281.65,-280.38,-279.18,-278.1,-276.9,-275.66,-274.56))
+    borders.extend(Line([(-22.8,y),(-12.2,y)]) for y in np.arange(-286.5,-243.,.5))
+    borders.extend(Line([(x,-285.),(x,-271.)]) for x in (-20.337,-20.98,-19.83,-17.862,-15.63,-15.34,-14.49,-13.18))
     network=sh.union_all(borders,grid_size=.001)
     cells=sh.get_parts(sh.polygonize(sh.get_parts(network)))
     centers=sh.get_coordinates(sh.point_on_surface(cells))
@@ -87,6 +93,9 @@ def pavement(t):
             d=sh.distance(sh.points(unique),edge)
             dz=np.where(d<.003,0.,np.clip(d/.175,0.,1.)*.082)
         else:dz=np.full(len(xx),.082)
+        mouth=(xx>=-22.52)&(xx<=-20.31)&(yy>=-284.337)&(yy<=-275.459)
+        for i in np.flatnonzero(mouth):
+            dz[i]=apron_height(xx[i],yy[i])
         heights+=dz
         coords=[(x,y,ht.setdefault((x,y),h)) for (x,y),h in zip(unique.tolist(),heights.tolist())]
         for a,b,c in idmap.reshape(-1,3):

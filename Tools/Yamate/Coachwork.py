@@ -1,6 +1,6 @@
 from Fabricate import *
 
-def grid(m,material,fx,us,vs,hint):
+def grid(m,material,fx,us,vs,hint,project=None):
     # A bivariate panel with normals from its own tangents preserves the crease at the panel below.
     rows=[[fx(u,v) for v in vs] for u in us]
     ns=[]
@@ -20,7 +20,8 @@ def grid(m,material,fx,us,vs,hint):
             a=[(i,j),(i+1,j),(i+1,j+1),(i,j+1)]
             pts=[rows[x][y] for x,y in a]
             normal=[ns[x][y]for x,y in a]
-            m.face(material,pts,add(normal[0],normal[2]),normals=normal)
+            uv=[project(us[x],vs[y]) for x,y in a] if project else None
+            m.face(material,pts,add(normal[0],normal[2]),uv=uv,normals=normal)
 
 def steps(n,a=0.,b=1.):
     return [lin(a,b,j/n)for j in range(n+1)]
@@ -38,6 +39,9 @@ def line(m,mat,fn,r,n=22,sides=6,loop=False):
         rays.append([add(mul(a,cos(u)),mul(b,sin(u))) for u in steps(sides,0,tau)[:-1]])
     if loop:rays[-1]=rays[0]
     rings=[[move(p,v,r) for v in ring]for p,ring in zip(pts,rays)]
+    if not loop:
+        m.face(mat,rings[0],sub(pts[0],pts[1]))
+        m.face(mat,rings[-1],sub(pts[-1],pts[-2]))
     for i in range(n):
         for j in range(sides):
             a=(j+1)%sides
@@ -57,13 +61,13 @@ class End:
         # The nose, bumper lip and tail are full sections with a tangent return at each wing.
         self.nose=length*.5
         self.depth=min(self.nose-sign*axle-radius-.017,
-              {'Hybrid':.491,'Touring':.446,'Grand':.454,'Kei':.117}[kind] if sign>0 else .43)
+              {'Hybrid':.491,'Touring':.446,'Grand':.454,'Kei':.117,'Supra':.48,'GTB':.525}[kind] if sign>0 else (.099 if kind in ('Grand','Kei') else .371))
         self.join=sign*(self.nose-self.depth)
         self.w=wide(self.join)
         self.height=belt(self.join)
-        self.hc={'Hybrid':.691,'Touring':.743,'Grand':1.018,'Kei':.953}[kind] if sign>0 else {
-                  'Hybrid':.947,'Touring':.918,'Grand':1.038,'Kei':.93}[kind]
-        self.power=({'Hybrid':2.02,'Touring':2.24,'Grand':2.61,'Kei':1.78}[kind] if sign>0 else 2.92)
+        self.hc={'Hybrid':.691,'Touring':.743,'Grand':1.018,'Kei':.89,'Supra':.578,'GTB':.539}[kind] if sign>0 else {
+                  'Hybrid':.947,'Touring':.918,'Grand':1.038,'Kei':.884,'Supra':.817,'GTB':.782}[kind]
+        self.power=({'Hybrid':2.02,'Touring':2.24,'Grand':2.427,'Kei':2.155,'Supra':1.79,'GTB':2.034}[kind] if sign>0 else 2.92)
         self.section=section
         self.floor=.157 if sign>0 else .186
         self.skirt=.174 if sign>0 else .184
@@ -132,7 +136,7 @@ class End:
         self.patch(lambda a:edge(2*a if a<.5 else 2-2*a,0 if a<.5 else 1),
                    'Graphite' if self.e>0 else 'Ruby','Seal',.0044,.012,.019,56)
         if self.e>0:
-            n={'Hybrid':2,'Touring':2,'Grand':3,'Kei':1}[self.kind]
+            n={'Hybrid':2,'Touring':2,'Grand':3,'Kei':1,'Supra':3,'GTB':2}[self.kind]
             for j in range(n):
                 u=.509+(j-(n-1)*.5)*.162
                 y,z=edge(u,.486)
@@ -175,31 +179,13 @@ class End:
         m=self.m
         kei=self.kind=='Kei'
         self.surface()
+        if self.kind in ('Supra','GTB'):
+            from Berlinetta import fascia
+            fascia(self,number,reg)
+            return
         if self.e<0:
-            high=self.kind in ('Grand','Kei')
-            if high:
-                for s in (-1,1):
-                    self.surround(.593*s if kei else .734*s,.678 if kei else .781,.063 if kei else .081,.196,3.1,
-                                  material='Ruby',rim='RedLens',front=.013,depth=.02)
-                    for j in range(4):
-                        y=.587 if kei else .721
-                        z=.566+.052*j+(0 if kei else .096)
-                        self.rule('Lens' if j==2 else 'RedLens',s*(y-.037),s*(y+.046),z,z+.006,.016,.025,5)
-            for s in (-1,1):
-                top=.791 if kei else .843 if high else .78
-                start=.222 if high else .277
-                end=(.669 if kei else .839 if high else .793)
-                self.lamp(s,[(start,top,top),(.343,top-.071,top+.023),(.515,top-.076,top+.037),
-                             (end-.118,top-.072,top+.044),(end-.053,top-.059,top+.032),(end,top+.026,top+.026)],.029)
-                self.surround(s*(.522 if kei else .594),.281,.082,.017,3.3,material='RedLens',rim='Ruby',thick=.003)
-                if self.kind=='Touring':
-                    self.surround(s*.535,.239,.102,.041,3.5,material='Intake',rim='Alloy',thick=.008)
-            if self.kind=='Hybrid' or high:
-                self.rule('Ruby',-.615,.615,top+.011,top+.011,.018,.021,24)
-            self.rule('Alloy',-.438,.438,.654,.654,.011,.014)
-            z=.519 if high else .432
-            self.surround(0,z,.239,.106,4.22,material='Seal',rim=self.body,thick=.009,front=.007,depth=.014)
-            number(m,self.point(0,z,.036)[0],z,-1,reg,kei)
+            from Hatch import tail
+            tail(self,number,reg)
             return
         if self.kind=='Hybrid':
             self.surround(0,.294,.609,.088,3.69,-.124,material='Intake',rim='Graphite',thick=.011)
@@ -266,13 +252,14 @@ class End:
             self.surround(0,.309,.535,.106,4.81,material='Seal',rim='Graphite',thick=.014)
             self.rule('Intake',-.494,.493,.309,.309,.051,.019)
             self.surround(0,.556,.336,.032,4.44,material='Intake',rim='Seal',thick=.006)
-            self.surround(0,.755,.336,.088,3.61,material='Graphite',rim='Alloy',thick=.007)
-            self.pattern(0,.757,.316,.075,.022)
+            self.surround(0,.729,.622,.135,3.916,-.065,material='Graphite',rim='Seal',thick=.008)
+            self.surround(0,.74,.329,.084,3.71,material='Intake',rim='Titanium',thick=.005,front=.024,depth=.026)
+            self.pattern(0,.744,.316,.075,.022)
             for s in [-1,1]:
                 y=.482*s
-                self.surround(y,.763,.141,.108,4.23,material='Graphite',rim='Seal',thick=.007)
-                self.projector(y,.758,.087,s)
-                line(m,'Daylight',lambda t:self.point(y+.085*cos(t*tau),.758+.084*sin(t*tau),.027),.008,32,6,True)
+                self.surround(y,.737,.13,.119,2.29,material='Graphite',rim='Seal',thick=.007,front=.019,depth=.021)
+                self.projector(y,.733,.084,s)
+                line(m,'Daylight',lambda t:self.point(y+.095*cos(t*tau),.733+.094*sin(t*tau),.036),.008,32,6,True)
                 self.rule('Alloy',s*.36,s*.602,.845,.854,.007,.028,12)
             zplate=.328
             badge=.76

@@ -4,6 +4,7 @@
 #include "AnzuDistrict.generated.h"
 
 class FJsonObject;
+struct FAnzuDrive;
 class UStaticMesh;
 class UInstancedStaticMeshComponent;
 class USceneComponent;
@@ -27,9 +28,13 @@ public:
     UPROPERTY() TObjectPtr<class UMaterialInstanceDynamic> LanternGlass;
     UPROPERTY() TObjectPtr<class UMaterialInstanceDynamic> ParkGlass;
     TSharedPtr<FJsonObject> StreetPlan;
+    TSharedPtr<FAnzuDrive> Fleet;
+    TSharedPtr<struct FAnzuHome> Home;
     const FTransform& MeadowBench() const { return BenchFrame; }
     void ReflectRoom(FVector Eye,FRotator View,double HorizontalFOV,float Dt);
     bool ToggleDoor(FVector Feet);
+    FVector DoorStep(FVector Feet);
+    bool IsGivingWay() const { return YieldDoor!=INDEX_NONE; }
     FString DoorHint(FVector Feet) const;
     bool TowerOpen() const;
     void SetTowerOpen(bool bOpen);
@@ -38,6 +43,7 @@ public:
     USceneComponent* Furnishing(FName Name) const { return Furniture.FindRef(Name); }
 #if !UE_BUILD_SHIPPING
     int32 ReviewDoors(bool bOpen);
+    bool ReviewPullSide(float Dt);
 #endif
     virtual void Tick(float Seconds) override;
     UMaterialInterface* MaterialAt(int32 Id);
@@ -89,12 +95,19 @@ private:
         FTransform Frame;
         FString Label;
         double Width=0,Sign=0,Inward=0,Angle=0;
-        bool bOpened=false;
+        bool bOpened=false,bRecovering=false;
+        double Obstructed=0.;
         TArray<FDoorLeaf> Leaves;
 
     };
     TArray<FDistrictDoor> Doors;
     int32 NearbyDoor(FVector Feet) const;
+    FTransform DoorPose(const FDistrictDoor& Door,const FDoorLeaf& Leaf,double Phase) const;
+    static double DoorGap(const FDoorLeaf& Leaf,const FTransform& Pose,FVector Body);
+    void PlanDoorStep(int32 Index,FVector Feet);
+    int32 YieldDoor=INDEX_NONE;
+    FVector YieldGoal=FVector::ZeroVector;
+    float YieldRemaining=0.f;
     int32 TowerIndex=INDEX_NONE;
     UPROPERTY() TMap<FName,TObjectPtr<USceneComponent>> Furniture;
     UPROPERTY() TMap<FName,TObjectPtr<USceneComponent>> Machine;

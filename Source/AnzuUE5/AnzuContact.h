@@ -126,7 +126,7 @@ namespace AnzuContact
         void Add(int32 Tag,int32 Joint,FVector3f Rest,FVector3f P)
         {
             const int32 I=Rest.Y>0.f?0:1;
-            if (bOffice && (Tag==1 || Tag==25) && Rest.Z>=69.f && Rest.Z<96.f && FMath::Abs(Rest.Y)<17.f)
+            if ((Tag==1 || Tag==25 || Tag==12) && Rest.Z>=69.f && Rest.Z<96.f && FMath::Abs(Rest.Y)<17.f)
             {
                 Pelvis.Include(P);
             }
@@ -175,16 +175,9 @@ namespace AnzuContact
                 Upper[I].Complete();
                 Lower[I].Complete();
             }
-            if (bOffice)
-            {
-                Blouse.Complete();
-                Pelvis.Complete();
-            }
-            else
-            {
-                Trunk.Complete();
-                Blouse.Complete();
-            }
+            Pelvis.Complete();
+            Blouse.Complete();
+            if (!bOffice) { Trunk.Complete(); }
         }
 
         void Fit(FVector3f Rest,bool Sleeve,bool Skirt,float Margin,FVector3f& P,FVector3f& N) const
@@ -193,7 +186,13 @@ namespace AnzuContact
             {
                 const int32 I=Rest.Y>0.f?0:1;
                 Upper[I].Separate(P,N,Margin,true);
-                Lower[I].Separate(P,N,Margin,true);
+                Lower[I].Separate(P,N,Margin+.34f,true);
+                const float Cuff=FMath::SmoothStep(32.f,37.f,FMath::Abs(Rest.Y));
+                const auto ToWrist=P-(Lower[I].Origin+Lower[I].Along*Lower[I].Length);
+                if (Cuff>0.f && ToWrist.SizeSquared()<11.9f)
+                {
+                    P+=ToWrist.GetSafeNormal()*FMath::Max(0.f,3.26f-ToWrist.Size())*Cuff;
+                }
                 return;
             }
             if (Rest.Z>77.f)
@@ -215,12 +214,16 @@ namespace AnzuContact
                 {
                     Thigh[I].Separate(P,N,Margin,true);
                     Calf[I].Separate(P,N,Margin,true);
+                    if (Rest.Z>55.f)
+                    {
+                        Lower[I].Separate(P,N,.46f,true);
+                    }
                 }
             }
-            if (bOffice && Skirt && Rest.Z>71.f)
+            if (Skirt && Rest.Z>71.f && Rest.Z<96.f)
             {
                 const FVector3f Before=P;
-                Pelvis.Separate(P,N,Margin,false);
+                Pelvis.Separate(P,N,Margin+(bOffice?0.f:.17f),false);
                 P=FMath::Lerp(Before,P,FMath::SmoothStep(71.f,78.f,Rest.Z));
             }
         }

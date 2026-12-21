@@ -12,6 +12,16 @@
   ],
   "Plugins": [
     {
+      "Name": "ChaosClothAsset",
+      "Enabled": true,
+      "TargetAllowList": ["Editor"]
+    },
+    {
+      "Name": "ChaosClothAssetDataflowNodes",
+      "Enabled": true,
+      "TargetAllowList": ["Editor"]
+    },
+    {
       "Name": "DLSS",
       "Enabled": true,
       "PlatformAllowList": ["Win64"]

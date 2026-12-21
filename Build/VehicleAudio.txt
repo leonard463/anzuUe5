@@ -1,0 +1,32 @@
+Vehicle audio
+
+All engine sounds are generated from combustion and exhaust models.
+Engine Sound Synth by RawCommit (MIT)
+https://github.com/rawcommit-dev/engine-sound-synth/tree/b246ec1795f679ecf3c24466ff1227bf12ea100a
+
+The game uses custom inline-three, inline-four, inline-six and V6 profiles
+rendered with the upstream DSP. The vehicle profiles, crank-cycle alignment,
+load-dependent mixer, ignition, door impacts and jet sounds are project-specific.
+No live vehicle or track recordings are used. No endorsement is implied.
+
+MIT License
+
+Copyright (c) 2026 RawCommit
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

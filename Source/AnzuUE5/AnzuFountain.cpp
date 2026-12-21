@@ -13,6 +13,19 @@ namespace AnzuWater
     constexpr double Gravity=981.;
     constexpr double Tau=2.*UE_DOUBLE_PI;
     const FVector Up(0,0,1);
+    constexpr double PlazaSurface=27.5;
+    constexpr double RillSurface=-9.5;
+    struct FRill
+    {
+        double CenterX,Width,Length;
+    };
+    constexpr FRill Rills[]={{2300.,249.6,216.1},{3826.7,183.4,1542.}};
+
+    double BasinRadius(double Angle)
+    {
+        // The pool mesh follows the same lobed profile as the stone coping.
+        return 331.6+27.*FMath::Cos(4.*Angle)-11.*FMath::Cos(8.*Angle)+4.3*FMath::Cos(12.*Angle);
+    }
 
     FVector Radial(double A)
     {
@@ -97,7 +110,7 @@ namespace AnzuWater
             {
                 for (int32 J=0;J<=1;++J)
                 {
-                    Add(FVector(X+(I-.5)*Length,-700.+(J-.5)*Width,-9.5),Up,FVector::ForwardVector,
+                    Add(FVector(X+(I-.5)*Length,-700.+(J-.5)*Width,RillSurface),Up,FVector::ForwardVector,
                         I*Length*.01,J*Width*.01,1.);
                 }
             }
@@ -313,8 +326,8 @@ struct FAnzuFountainState
             {
                 if (!Sheets.bBuilt)
                 {
-                    Sheets.Rill(2300.,249.6,216.1);
-                    Sheets.Rill(3826.7,183.4,1542.);
+                    for (const FRill& Channel:Rills)
+                        Sheets.Rill(Channel.CenterX,Channel.Width,Channel.Length);
                     Sheets.Flush(Mesh,0);
                 }
                 for (int32 Side:{-1,1})
@@ -390,7 +403,7 @@ void AAnzuFountain::Setup(AAnzuDistrict* Map,const TSharedPtr<FJsonObject>& Scen
     {
         const double A=AnzuWater::Tau*(I*3+1)/48.;
         const FVector D=AnzuWater::Radial(A);
-        const double Rim=356.+27.*FMath::Cos(4.*A)-11.*FMath::Cos(8.*A)+4.3*FMath::Cos(12.*A);
+        const double Rim=AnzuWater::BasinRadius(A)+24.4;
         const FVector Center=D*(Rim+28.)+AnzuWater::Up*.18;
         const FVector X=AnzuWater::Radial(A+Spots.FRandRange(-.31f,.31f));
         const FVector Y=FVector::CrossProduct(AnzuWater::Up,X);
@@ -424,7 +437,7 @@ void AAnzuFountain::Setup(AAnzuDistrict* Map,const TSharedPtr<FJsonObject>& Scen
     Spray->RegisterComponent();
     Flow=MakeShared<FAnzuFountainState>();
     Flow->Square.Overflow(61.6,22.8,323.4,209.4,28);
-    Flow->Square.Overflow(106.2,36.4,212.5,27.5,47);
+    Flow->Square.Overflow(106.2,36.4,212.5,AnzuWater::PlazaSurface,47);
     Flow->Square.Spray(AnzuWater::Up*378.,100,267.,317.4,-1.);
     for (int32 I=0;I<12;++I)
     {
@@ -440,6 +453,25 @@ void AAnzuFountain::Setup(AAnzuDistrict* Map,const TSharedPtr<FJsonObject>& Scen
     Flow->Canal.Spray(FVector(2300.,-700.,-9.5),37,93.5,-9.5,47.);
     Flow->Square.Update(Plaza,0.,true);
     Flow->Canal.Update(Garden,0.,false);
+}
+
+float AAnzuFountain::WaterDepthAt(const FVector& Contact) const
+{
+    using namespace AnzuWater;
+    const FVector Local=Plaza->GetComponentTransform().InverseTransformPosition(Contact);
+    if (Local.Z<PlazaSurface && Local.Z> -12. && Local.SizeSquared2D()<FMath::Square(352.) &&
+        Local.SizeSquared2D()<FMath::Square(BasinRadius(FMath::Atan2(Local.Y,Local.X))))
+    {
+        return float(PlazaSurface-Local.Z);
+    }
+    const FVector Canal=Garden->GetComponentTransform().InverseTransformPosition(Contact);
+    if (Canal.Z<RillSurface && Canal.Z> -40.)
+    {
+        for (const FRill& Channel:Rills)
+            if (FMath::Abs(Canal.X-Channel.CenterX)<Channel.Length*.5 && FMath::Abs(Canal.Y+700.)<Channel.Width*.5)
+                return float(RillSurface-Canal.Z);
+    }
+    return 0.f;
 }
 
 void AAnzuFountain::Tick(float DeltaSeconds)

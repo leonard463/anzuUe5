@@ -11,6 +11,7 @@ namespace AnzuMotion
 void FAnzuRig::Locomotion(FVector Velocity,float Heading,bool bFalling,float FlipTime,float Dt)
 {
     using namespace AnzuMotion;
+    Move.Strike=INDEX_NONE;
     Move.bPaused=Dt<=0;
     if (Move.bPaused) { return; }
     const float Speed=Velocity.Size2D();
@@ -24,6 +25,11 @@ void FAnzuRig::Locomotion(FVector Velocity,float Heading,bool bFalling,float Fli
     Chase(Move.Drive,FMath::Clamp(Acceleration/2000.f,-1.f,1.f),14.f);
     const float Brake=!bFalling?Ease(-Acceleration,460,1800)*Ease(Move.Speed,40,265):0.f;
     Chase(Move.Brake,Brake,Brake>Move.Brake?23.f:9.f);
+    const float PreviousLead=.82f*FMath::Lerp(.208f,.132f,Move.Run);
+    const FVector3f Axis=Yielding && Speed>8.f
+        ?FVector3f(FRotator(0,Heading,0).UnrotateVector(Velocity).GetSafeNormal2D())
+        :FVector3f(-1.f,0.f,0.f);
+    Move.StrideAxis=FMath::Lerp(Move.StrideAxis,Axis,1.f-FMath::Exp(-23.f*Dt));
     Chase(Move.Run,Ease(Speed,189,524),18.f);
     Chase(Move.Weight,Ease(Speed,10,154),Speed>Move.Speed?20.f:12.f);
     if (Move.Run<.0001f) { Move.Run=0; }
@@ -31,7 +37,20 @@ void FAnzuRig::Locomotion(FVector Velocity,float Heading,bool bFalling,float Fli
     if (!bFalling && Mounted<=0 && Speed>10)
     {
         const float Rate=FMath::Min(Speed/Move.Distance,2.55f);
-        Move.Cycle=FMath::Frac(Move.Cycle+Dt*Rate);
+        // Same alternating support windows as Footing(). Cross the leading
+        // edge once even if a frame spans the first few ms of contact.
+        const float Advance=Dt*Rate;
+        const float Lead=.82f*FMath::Lerp(.208f,.132f,Move.Run);
+        if (!Move.bAir && Advance<.5f && Speed>28.f)
+        {
+            for (int32 Side=0;Side<2;++Side)
+            {
+                const float Until=(Side?1.f:.5f)-PreviousLead-Move.Cycle;
+                const float Ahead=Until>0.f?Until:Until+1.f;
+                if (Ahead<=Advance+Lead-PreviousLead) Move.Strike=Side;
+            }
+        }
+        Move.Cycle=FMath::Frac(Move.Cycle+Advance);
     }
     if (bFalling)
     {

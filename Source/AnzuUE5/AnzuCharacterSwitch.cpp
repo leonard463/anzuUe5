@@ -169,6 +169,7 @@ bool AAnzuWalker::TickCharacterSwitch(APlayerController* PC,float Dt)
     Figure->SetWorldLocationAndRotation(Point,FRotator(0,Facing,0));
     Rig->Locomotion(ExitAxis*(bReturning?-Speed:Speed),Facing,false,-1.f,Dt);
     Rig->Pose(Speed>10.f?TEXT("walk"):TEXT("idle"),Dt,bUniform,bNoShoes);
+    SoundStep(Speed);
     AnimateEffects(Dt);
     if (SwitchAge>=Total)
     {

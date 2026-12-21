@@ -47,8 +47,6 @@ def material(name,code,roughness,highlight,ambient,detail=None):
     bind(tone,'Paint')
     if detail=='eyes':
         bind(node('TextureSample',-1100,225,texture=lib.load_asset('/Game/Anzu/Textures/T_0072')),'Atlas')
-    elif detail=='hair':
-        bind(node('TextureCoordinate',-1100,225),'Strand')
     output(color,'BASE_COLOR')
     output(node('Constant',-420,250,r=roughness),'ROUGHNESS')
     output(node('Constant',-420,390,r=highlight),'SPECULAR')
@@ -62,37 +60,37 @@ def material(name,code,roughness,highlight,ambient,detail=None):
     if not lib.save_loaded_asset(mat,False):
         raise RuntimeError(name)
 
-material('M_AnriEyes',ramp('iris','Atlas.g')+'return lerp('+rgb(source['pupil'])+',dye,Paint.r);',.28,.30,.45,'eyes')
 material('M_AnriHair',ramp('violet','Paint.r')+"""
-float width=.42+4.5*pow(abs(Strand.x),10.);
-float flare=Paint.b*saturate(2.05-1.7*abs(Strand.y)/width);
-dye=lerp(dye,float3(1.,.7011,.5906),flare);
 return lerp(dye,float3(1.,.7011,.6376),Paint.g);
-""",.43,.32,.24,'hair')
-material('M_AnriPins','return Paint.rgb;',.34,.42,.23)
+""",.78,.045,.19)
+u.log("Anri hair material saved")
 
-def cloth(name,parent,params,nylon=False):
-    path=folder+'/'+name
-    item=lib.load_asset(path) if lib.does_asset_exist(path) else tools.create_asset(name,folder,u.MaterialInstanceConstant,u.MaterialInstanceConstantFactoryNew())
-    edit.set_material_instance_parent(item,lib.load_asset(folder+'/'+parent))
-    if nylon:
-        # Keep the school 50D optical model and replace the white atlas with black yarn.
-        edit.set_material_instance_texture_parameter_value(item,'albedo',lib.load_asset('/Engine/EngineResources/WhiteSquareTexture'))
-        edit.set_material_instance_vector_parameter_value(item,'Tint',u.LinearColor(.019,.014,.024,1.))
-    for key,value in params.items():
-        edit.set_material_instance_scalar_parameter_value(item,key,float(value))
-    edit.update_material_instance(item)
-    if not lib.save_loaded_asset(item,False):
-        raise RuntimeError(name)
+if '-anzuhaironly' not in u.SystemLibrary.get_command_line().lower():
+    material('M_AnriEyes',ramp('iris','Atlas.g')+'return lerp('+rgb(source['pupil'])+',dye,Paint.r);',.28,.30,.45,'eyes')
+    material('M_AnriPins','return Paint.rgb;',.34,.42,.23)
 
-# Only the two uniforms share this instance. Alice keeps its own lighter knit.
-school=lib.load_asset(folder+'/MI_0282')
-for key,value in dict(OpticalDepth=.94,Rough=.48,Lustre=.34).items():
-    edit.set_material_instance_scalar_parameter_value(school,key,value)
-edit.update_material_instance(school)
-if not lib.save_loaded_asset(school,False):
-    raise RuntimeError('MI_0282')
-cloth('OfficeNylon','MI_0282',dict(OpticalDepth=.98,WeltWidth=3.45,RibCount=180.,Rough=.47,Lustre=.34,Fill=.014),True)
-cloth('OfficeSilk','M_Solid_V_Twill',dict(RepeatCm=3.5,YarnDepth=.112,Rough=.346,FuzzWeight=.085,FibreSpecular=.42,Fill=.014))
-cloth('OfficePoplin','M_Solid_V_Poplin',dict(RepeatCm=5.2,YarnDepth=.243,Rough=.671,FuzzWeight=.21,FibreSpecular=.30,Fill=.012))
-cloth('OfficeTwill','M_Solid_V_Twill',dict(RepeatCm=5.9,YarnDepth=.276,Rough=.633,FuzzWeight=.21,FibreSpecular=.31,Fill=.014))
+    def cloth(name,parent,params,nylon=False):
+        path=folder+'/'+name
+        item=lib.load_asset(path) if lib.does_asset_exist(path) else tools.create_asset(name,folder,u.MaterialInstanceConstant,u.MaterialInstanceConstantFactoryNew())
+        edit.set_material_instance_parent(item,lib.load_asset(folder+'/'+parent))
+        if nylon:
+            # Keep the school 50D optical model and replace the white atlas with black yarn.
+            edit.set_material_instance_texture_parameter_value(item,'albedo',lib.load_asset('/Engine/EngineResources/WhiteSquareTexture'))
+            edit.set_material_instance_vector_parameter_value(item,'Tint',u.LinearColor(.019,.014,.024,1.))
+        for key,value in params.items():
+            edit.set_material_instance_scalar_parameter_value(item,key,float(value))
+        edit.update_material_instance(item)
+        if not lib.save_loaded_asset(item,False):
+            raise RuntimeError(name)
+
+    # Only the two uniforms share this instance. Alice keeps its own lighter knit.
+    school=lib.load_asset(folder+'/MI_0282')
+    for key,value in dict(OpticalDepth=.94,Rough=.48,Lustre=.34).items():
+        edit.set_material_instance_scalar_parameter_value(school,key,value)
+    edit.update_material_instance(school)
+    if not lib.save_loaded_asset(school,False):
+        raise RuntimeError('MI_0282')
+    cloth('OfficeNylon','MI_0282',dict(OpticalDepth=.98,WeltWidth=3.45,RibCount=180.,Rough=.47,Lustre=.34,Fill=.014),True)
+    cloth('OfficeSilk','M_Solid_V_Twill',dict(RepeatCm=3.5,YarnDepth=.112,Rough=.346,FuzzWeight=.085,FibreSpecular=.42,Fill=.014))
+    cloth('OfficePoplin','M_Solid_V_Poplin',dict(RepeatCm=5.2,YarnDepth=.243,Rough=.671,FuzzWeight=.21,FibreSpecular=.30,Fill=.012))
+    cloth('OfficeTwill','M_Solid_V_Twill',dict(RepeatCm=5.9,YarnDepth=.276,Rough=.633,FuzzWeight=.21,FibreSpecular=.31,Fill=.014))

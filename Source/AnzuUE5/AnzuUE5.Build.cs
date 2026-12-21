@@ -10,7 +10,7 @@ public class AnzuUE5 : ModuleRules
         if (Target.Platform == UnrealTargetPlatform.Win64) PrivateDependencyModuleNames.Add("DLSSBlueprint");
         if (Target.bBuildEditor)
         {
-            PrivateDependencyModuleNames.AddRange(new string[] { "UnrealEd", "MeshDescription", "MeshConversion", "StaticMeshDescription", "AssetRegistry" });
+            PrivateDependencyModuleNames.AddRange(new string[] { "UnrealEd", "Chaos", "ChaosClothAsset", "ChaosClothAssetDataflowNodes", "DataflowCore", "GeometryCollectionEngine", "MeshDescription", "MeshConversion", "StaticMeshDescription", "AssetRegistry" });
         }
     }
 }

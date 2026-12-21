@@ -13,19 +13,24 @@ public:
     void Initialize(UProceduralMeshComponent* Target,AAnzuDistrict* Map,const AnzuData::FObject& Scene);
     void Pose(FName Name,float Dt,bool bUniform,bool bShoeless,int32 Shot=0,float ShotTime=0.f,FAnzuVending* Vend=nullptr);
 
+    void ClearStaleMotion();
     void ViewScale(float Distance,bool bOriginal)
     {
         bPlayLOD=!bOriginal && Distance>(bPlayLOD?102.f:125.f);
     }
     void Locomotion(FVector Velocity,float Heading,bool bFalling,float FlipTime,float Dt);
+    bool Yielding=false;
+    int32 HeelStrike() const { return Move.Strike; }
     void SetMood(int32 Number);
     void SetAnri(bool bEnable);
 
     void LookAt(bool bEnable,FVector CameraWorld);
     FTransform JointWorld(int32 Index) const;
     FVector Grip() const;
+    FVector WaterBead(float RadiusAngle,int32 Cuff) const;
 #if !UE_BUILD_SHIPPING
     int32 CheckSkirt(int32 Pass,int32 Frame) const;
+    void ReviewDrape();
 #endif
     float PrayerTime=-1.f;
     int32 Equipped=0,Carried=0;
@@ -39,6 +44,12 @@ public:
 
 private:
     friend struct FAnzuVending;
+    friend struct FAnzuDrive;
+    const struct FAnzuDrive* Driver=nullptr;
+    float DriveBlend=0.f;
+    bool bDriverView=false;
+    FVector2D ShoeRest=FVector2D::ZeroVector,ShoePressed=FVector2D::ZeroVector;
+    void AtWheel();
     friend class FAnzuRest;
     FAnzuRest* Furniture=nullptr;
     FTransform PigBody=FTransform::Identity;
@@ -75,6 +86,8 @@ private:
         float Speed=0,Vertical=0,Yaw=0,Turn=0,Drive=0,Brake=0;
         float Cycle=0,Run=0,Distance=118,Weight=0;
         float AirTime=0,Flip=-1,Tuck=0,LandingTime=1,Impact=0,Compression=0;
+        FVector3f StrideAxis={-1.f,0.f,0.f};
+        int32 Strike=INDEX_NONE;
         FStep Feet[2];
     } Move;
     float SwitchTime=0,SwitchLength=0;
@@ -131,7 +144,15 @@ private:
         TArray<FThread> Threads;
         TArray<FPanel> Panels;
         FTransform Previous=FTransform::Identity;
-        bool bReady=false;
+        TArray<FVector3f> PreviousCaps;
+        TArray<FIntVector3> Faces;
+        TArray<FIntPoint> Pairs;
+        TArray<int32> Links,Heads;
+        float CollisionThickness=.43f,SelfRadius=.69f,EdgeStiffness=140000.f;
+        bool bCCD=true,bReady=false;
+        void Configure(int32 Suit);
+        void BuildContacts(float R);
+        void Separate(float R);
         void Join(int32 A,int32 B,float Compliance);
         void ProjectThreads(float InvH2,int32 Pass);
         void UpdateNormals();
@@ -197,6 +218,8 @@ private:
         TArray<FWeaveSample> Weave;
         TSharedPtr<FUniformBinding> Uniform;
         TArray<int32> Rows,Triangles;
+        TArray<int32> FullIndices;
+        FVector2D Sole[2]={};
         TArray<int32> Correctives;
         float OfficeGap=.16f;
         bool bCompact=false,bAnriModel=false;

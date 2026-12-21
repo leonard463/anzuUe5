@@ -1,4 +1,5 @@
 #include "AnzuRig.h"
+#include "AnzuDrive.h"
 #include "AnzuRest.h"
 
 void FAnzuRig::FDrape::Join(int32 A,int32 B,float Compliance)
@@ -268,6 +269,7 @@ void FAnzuRig::Tailor()
             }
         }
     }
+    for (int32 Suit=0;Suit<2;++Suit) { Clothes[Suit].Configure(Suit); }
     for (int32 Root=134;Root<=208;++Root)
     {
         if (Joints[Root].Parent!=128)
@@ -332,6 +334,23 @@ void FAnzuRig::Simulate(float Dt,bool bUniform)
     Clothes[int32(!bUniform)].bReady=false;
     Solve(Active,Dt,false,bUniform);
     auto& Strands=bAnri?TwinHair:Hair;
+    if (!bAnri && Furniture && Furniture->Activity()==TEXT("mirror"))
+    {
+        // A glance turns the roots, but the lower locks stay on the shoulders.
+        // Untwist the long rear chains before solving, leaving bangs untouched.
+        const FQuat4f ToHip=Joints[4].Rotation.Inverse();
+        const FVector3f LookAxis=ToHip.RotateVector(Joints[128].Rotation.GetForwardVector());
+        const float Twist=FMath::Clamp(FMath::Atan2(LookAxis.Y,LookAxis.X),-.95f,.95f);
+        const FVector3f Pivot=Joints[127].Position;
+        for (int32 B=134;B<187;++B)
+        {
+            auto& Strand=Joints[B];
+            const float Loose=1.f-FMath::SmoothStep(90.f,137.f,Strand.Rest.Z);
+            const FQuat4f Unwind(Joints[4].Rotation.GetUpVector(),-.84f*Twist*Loose);
+            Strand.Position=Pivot+Unwind.RotateVector(Strand.Position-Pivot);
+            Strand.Rotation=(Unwind*Strand.Rotation).GetNormalized();
+        }
+    }
     Solve(Strands,Dt,true,bUniform);
     int32 Tail=0;
     for (int32 I=0;I+1<Strands.Points.Num();++I)
@@ -357,8 +376,12 @@ void FAnzuRig::Simulate(float Dt,bool bUniform)
 void FAnzuRig::Solve(FDrape& Net,float Dt,bool bHair,bool bUniform)
 {
     const FTransform Frame=Body->GetComponentTransform();
-    const FTransform Relative=Net.Previous.GetRelativeTransform(Frame);
-    const bool bReset=!Net.bReady || Dt>.12f || Relative.GetTranslation().SizeSquared()>10000.;
+    const FTransform DeltaFrame=Net.Previous.GetRelativeTransform(Frame);
+    const FTransform Relative=Driver?FTransform::Identity:DeltaFrame;
+    const bool bReset=!Net.bReady || !FMath::IsFinite(Dt) || Dt>.104f || Dt<0.f ||
+        DeltaFrame.GetTranslation().SizeSquared()>FMath::Square(Driver?350.f:94.f) ||
+        FMath::Abs(DeltaFrame.GetRotation().W)<.755;
+    if (bReset) { Dt=0.f; }
     auto BonePoint=[this](int32 Index,FVector3f Rest)
     {
         const auto& Bone=Joints[Index];
@@ -369,6 +392,11 @@ void FAnzuRig::Solve(FDrape& Net,float Dt,bool bHair,bool bUniform)
         if (bHair)
         {
             P.Target=BonePoint(P.Bone,P.Rest);
+            if (P.bFitted)
+            {
+                const auto& Head=Joints[128];
+                P.Facing=(P.Target-Head.Position-Head.Rotation.GetUpVector()*13.f).GetSafeNormal();
+            }
         }
         else
         {
@@ -384,7 +412,7 @@ void FAnzuRig::Solve(FDrape& Net,float Dt,bool bHair,bool bUniform)
         P.Position=FVector3f(Relative.TransformPosition(FVector(P.Position)));
         P.Goal=FVector3f(Relative.TransformPosition(FVector(P.Goal)));
         P.Velocity=FVector3f(Relative.TransformVectorNoScale(FVector(P.Velocity)));
-        if (bReset || (P.Goal-P.Target).SizeSquared()>4900.f)
+        if (bReset || P.Position.ContainsNaN() || P.Velocity.ContainsNaN() || (P.Goal-P.Target).SizeSquared()>2450.f)
         {
             P.Position=P.Goal=P.Target;
             P.Velocity=FVector3f::ZeroVector;
@@ -415,15 +443,21 @@ void FAnzuRig::Solve(FDrape& Net,float Dt,bool bHair,bool bUniform)
     }
     struct FCapsule
     {
-        FVector3f Start,Axis;
+        FVector3f Start,Axis,From,Past,End,Span;
         float InvSquare,R0,R1;
+        bool bFast;
     };
-    TArray<FCapsule,TInlineAllocator<12>> Contacts;
+    TArray<FCapsule,TInlineAllocator<18>> Contacts;
     auto Contact=[&](int32 Start,int32 End,float R0,float R1)
     {
         const FVector3f A=Joints[Start].Position;
         const FVector3f Axis=Joints[End].Position-A;
-        Contacts.Add(FCapsule{A,Axis,1.f/FMath::Max(.001f,Axis.SizeSquared()),R0,R1});
+        const int32 Id=2*Contacts.Num();
+        const bool bHistory=!bReset && Net.PreviousCaps.IsValidIndex(Id+1);
+        const FVector3f From=bHistory?FVector3f(Relative.TransformPosition(FVector(Net.PreviousCaps[Id]))):A;
+        const FVector3f Past=bHistory?FVector3f(Relative.TransformVectorNoScale(FVector(Net.PreviousCaps[Id+1]))):Axis;
+        const bool bFast=Net.bCCD && ((A-From).SizeSquared()>2.25f || (A+Axis-From-Past).SizeSquared()>2.25f);
+        Contacts.Add(FCapsule{A,Axis,From,Past,A,Axis,1.f/FMath::Max(.001f,Axis.SizeSquared()),R0,R1,bFast});
     };
     if (bHair)
     {
@@ -436,26 +470,55 @@ void FAnzuRig::Solve(FDrape& Net,float Dt,bool bHair,bool bUniform)
     }
     else
     {
-        Contact(5,6,7.5f,4.45f);
-        Contact(9,10,7.5f,4.45f);
-        Contact(6,7,4.45f,3.3f);
-        Contact(10,11,4.45f,3.3f);
-        Contact(5,9,7.1f,7.1f);
+        Contact(5,6,7.78f,4.84f);
+        Contact(9,10,7.78f,4.84f);
+        Contact(6,7,4.78f,3.42f);
+        Contact(10,11,4.78f,3.42f);
+        Contact(6,6,5.05f,5.05f);
+        Contact(10,10,5.05f,5.05f);
+        Contact(5,9,7.78f,7.78f);
+        Contact(4,125,8.25f,7.1f);
+        Contact(125,126,7.46f,8.25f);
+        Contact(126,127,8.22f,4.7f);
         Contact(212,214,3.45f,2.75f);
         Contact(214,216,2.75f,2.f);
         Contact(233,235,3.45f,2.75f);
         Contact(235,237,2.75f,2.f);
 
     }
-    const int32 Steps=bReset || Dt<=0.f?0:FMath::Clamp(FMath::CeilToInt(Dt*120.f),1,15);
+    Net.PreviousCaps.SetNumUninitialized(Contacts.Num()*2,EAllowShrinking::No);
+    bool bFastMotion=false;
+    for (int32 I=0;I<Contacts.Num();++I)
+    {
+        Net.PreviousCaps[2*I]=Contacts[I].End;
+        Net.PreviousCaps[2*I+1]=Contacts[I].Span;
+        bFastMotion|=Contacts[I].bFast;
+    }
+    const int32 Steps=bReset || Dt<=0.f?0:FMath::Clamp(FMath::CeilToInt(Dt*(bFastMotion?144.f:100.f)),1,12);
+    if (!Steps)
+    {
+        Net.Pairs.Reset();
+        for (auto& Stitch:Net.Threads)
+        {
+            Stitch.Lambda=0.f;
+            Stitch.Span=(Net.Points[Stitch.A].Goal-Net.Points[Stitch.B].Goal).Size();
+        }
+    }
     const float H=FMath::Max(.0001f,Dt/FMath::Max(1,Steps));
     const float InvH2=1.f/(H*H);
-    const float Exposure=Furniture?.16f:1.f;
+    const float Exposure=Driver?(Driver->Car().HasDoor()?.086f:.52f):Furniture?.16f:1.f;
     const FVector Breeze(40.*FMath::Cos(.86f*BreezeTime)+13.,64.*FMath::Sin(1.29f*BreezeTime)+26.,6.);
     const FVector3f Wind(Frame.InverseTransformVectorNoScale(Breeze*Exposure));
     const FVector3f Gravity(Frame.InverseTransformVectorNoScale(FVector(0,0,-980.665)));
     for (int32 Step=0;Step<Steps;++Step)
     {
+        const float Alpha=float(Step+1)/Steps;
+        for (auto& C:Contacts)
+        {
+            C.Start=FMath::Lerp(C.From,C.End,Alpha);
+            C.Axis=FMath::Lerp(C.Past,C.Span,Alpha);
+            C.InvSquare=1.f/FMath::Max(.001f,C.Axis.SizeSquared());
+        }
         for (auto& P:Net.Points)
         {
             const FVector3f Travel=(P.Target-P.Goal)/float(Steps-Step);
@@ -469,7 +532,7 @@ void FAnzuRig::Solve(FDrape& Net,float Dt,bool bHair,bool bUniform)
             const float Phase=P.Rest.Y*.045f-P.Rest.Z*.061f+2.47f*BreezeTime;
             const FVector3f Gust=Wind*(1.f+.32f*FMath::Sin(Phase));
             const FVector3f Air=(Gust-P.Velocity).GetClampedToMaxSize(720.f);
-            const float Damping=bHair?10.5f:P.bFitted?29.f:P.bSleeve?24.f:13.f;
+            const float Damping=bHair?(P.bFitted?9.f+.009f*P.Spring:10.5f):P.bFitted?29.f:P.bSleeve?24.f:13.f;
             const float Spring=P.Spring/FMath::Max(.34f,P.Mobility);
             const FVector3f Follow=(Travel/H-P.Velocity).GetClampedToMaxSize(950.f);
             const float Incidence=P.Facing.Dot(Air);
@@ -485,9 +548,13 @@ void FAnzuRig::Solve(FDrape& Net,float Dt,bool bHair,bool bUniform)
             const float Animated=(Net.Points[Link.A].Goal-Net.Points[Link.B].Goal).Size();
             Link.Span=bHair?Animated:FMath::Lerp(Animated,FMath::Clamp(Link.Length,.9f*Animated,1.12f*Animated),.55f);
         }
-        for (int32 Pass=0;Pass<5;++Pass)
+        if (!bHair && (!Step || bFastMotion)) { Net.BuildContacts(Net.SelfRadius); }
+        const int32 Iterations=bFastMotion?6:4;
+        for (int32 Pass=0;Pass<Iterations;++Pass)
         {
             Net.ProjectThreads(InvH2,Pass);
+            if (!bHair && Pass>=Iterations-2) { Net.Separate(Net.SelfRadius); }
+            if (Pass!=0 && Pass!=Iterations-1 && Pass!=Iterations/2) { continue; }
             for (auto& P:Net.Points)
             {
                 if (P.Mobility<=0.f)
@@ -500,11 +567,35 @@ void FAnzuRig::Solve(FDrape& Net,float Dt,bool bHair,bool bUniform)
                     const FVector3f Nearest=Cap.Start+Cap.Axis*Along;
                     const FVector3f Axis=P.Position-Nearest;
                     const float Distance2=Axis.SizeSquared();
-                    const float Radius=FMath::Lerp(Cap.R0,Cap.R1,Along)+(bHair?.85f:.32f);
-                    if (Distance2<Radius*Radius && Distance2>.00001f)
+                    const float Radius=FMath::Lerp(Cap.R0,Cap.R1,Along)+(bHair?.85f:Net.CollisionThickness);
+                    if (Pass==0 && Cap.bFast && Distance2<625.f)
                     {
-                        P.Position=Nearest+Axis*(Radius*FMath::InvSqrt(Distance2));
+                        const FVector3f Motion=(Cap.End-Cap.From+(Cap.Span-Cap.Past)*Along)/float(Steps);
+                        const FVector3f Prior=P.Start-Nearest+Motion;
+                        const FVector3f Sweep=Axis-Prior;
+                        const float Square=Sweep.SizeSquared();
+                        if (Square>.15f)
+                        {
+                            const float T=FMath::Clamp(-Prior.Dot(Sweep)/Square,0.f,1.f);
+                            const FVector3f Closest=Prior+Sweep*T;
+                            if (T<1.f && Closest.SizeSquared()<Radius*Radius && Prior.Dot(Axis)<Radius*Radius)
+                            {
+                                const FVector3f N=Prior.GetSafeNormal();
+                                P.Position+=N*FMath::Clamp(Radius-N.Dot(Axis),0.f,2.2f*Radius);
+                                continue;
+                            }
+                        }
                     }
+                    if (Distance2<Radius*Radius)
+                    {
+                        const FVector3f N=Distance2>.00001f?Axis*FMath::InvSqrt(Distance2):P.Facing;
+                        P.Position=Nearest+N*Radius;
+                    }
+                }
+                if (bHair && P.bFitted)
+                {
+                    const float Inset=FVector3f::DotProduct(P.Position-P.Goal,P.Facing);
+                    P.Position+=P.Facing*FMath::Max(0.f,-.065f-Inset);
                 }
                 P.Position=P.Goal+(P.Position-P.Goal).GetClampedToMaxSize(P.Radius);
             }
@@ -541,7 +632,45 @@ void FAnzuRig::Solve(FDrape& Net,float Dt,bool bHair,bool bUniform)
                     P.Position=P.Goal+(P.Position-P.Goal).GetClampedToMaxSize(P.Radius);
                 }
             }
-            P.Velocity=((P.Position-P.Start)/H).GetClampedToMaxSize(1350.f);
+            if (P.Position.ContainsNaN() || (P.Position-P.Goal).SizeSquared()>FMath::Square(P.Radius+2.5f))
+            {
+                P.Position=P.Start=P.Goal;
+            }
+            P.Velocity=((P.Position-P.Start)/H).GetClampedToMaxSize(bHair?1100.f:860.f);
+        }
+    }
+    if (!bHair && Steps)
+    {
+        for (int32 Iter=0;Iter<6;++Iter)
+        {
+            bool bStretched=false;
+            for (int32 Id=0;Id<Net.Threads.Num();++Id)
+            {
+                const auto& Link=Net.Threads[(Iter&1)?Net.Threads.Num()-1-Id:Id];
+                if (Link.Compliance>.00002f) { continue; }
+                auto& A=Net.Points[Link.A];
+                auto& B=Net.Points[Link.B];
+                const auto Edge=B.Position-A.Position;
+                const float Bound=1.14f*Link.Span;
+                if (Edge.SizeSquared()<=Bound*Bound || A.Mobility+B.Mobility<.0001f) { continue; }
+                const auto Correction=Edge*((1.f-Bound/Edge.Size())/(A.Mobility+B.Mobility));
+                A.Position=A.Goal+(A.Position-A.Goal+Correction*A.Mobility).GetClampedToMaxSize(A.Radius);
+                B.Position=B.Goal+(B.Position-B.Goal-Correction*B.Mobility).GetClampedToMaxSize(B.Radius);
+                bStretched=true;
+            }
+            if (!bStretched) { break; }
+            if (!Net.Pairs.IsEmpty() && Iter>=3)
+            {
+                Net.Separate(Net.SelfRadius*.68f);
+                for (auto& P:Net.Points)
+                {
+                    P.Position=P.Goal+(P.Position-P.Goal).GetClampedToMaxSize(P.Radius);
+                }
+            }
+        }
+        for (auto& P:Net.Points)
+        {
+            P.Velocity=((P.Position-P.Start)/H).GetClampedToMaxSize(860.f);
         }
     }
     Net.UpdateNormals();
@@ -656,13 +785,17 @@ void FAnzuRig::SeparateHair(bool bUniform,float Dt,float Squat)
         }
     }
     Spread(Rear,1.8f);
+    // Never split a triangle at the pelvis plane. The rear sheet has its
+    // own section, so a slightly negative X still belongs to the same lock.
     for (const FVector& Vertex:Locks.P)
     {
         const FVector3f P=Local(Vertex);
-        if (P.Z>38.f || P.X<0.f) continue;
+        if (P.Z>38.f || P.X<=-14.f) continue;
         float U,V;
         const int32 K=Cell(P,U,V);
-        const float Gap=Sample(Rear,K,U,V)-P.X;
+        const float Surface=Sample(Rear,K,U,V);
+        if (Surface<=.01f) continue;
+        const float Gap=FMath::Min(Surface-P.X,22.f)*FMath::SmoothStep(-14.f,-3.f,P.X);
         if (Gap<=0.f) continue;
         for (int32 Offset:{0,1,BackCols,BackCols+1}) Lift[K+Offset]=FMath::Max(Lift[K+Offset],Gap);
     }
@@ -688,10 +821,10 @@ void FAnzuRig::SeparateHair(bool bUniform,float Dt,float Squat)
     for (int32 I=0;I<Locks.P.Num();++I)
     {
         const FVector3f P=Local(Locks.P[I]);
-        if (P.Z>38.f || P.X< -10.f*Squat) continue;
+        if (P.Z>38.f || P.X<=-14.f) continue;
         float U,V;
         const int32 K=Cell(P,U,V);
-        const float Fade=FMath::Lerp(P.X>=0.f?1.f:0.f,FMath::SmoothStep(-10.f,4.f,P.X),Squat);
+        const float Fade=FMath::SmoothStep(-14.f,-3.f,P.X);
         const float T=Fade*(1.f-FMath::SmoothStep(15.f+6.f*(1.f-Squat),38.f,P.Z));
         const float Push=Sample(HairLift,K,U,V)*T;
         if (Push<=.001f) continue;
@@ -700,6 +833,25 @@ void FAnzuRig::SeparateHair(bool bUniform,float Dt,float Squat)
         const float SlopeZ=FMath::Lerp(HairLift[K+BackCols]-HairLift[K],HairLift[K+BackCols+1]-HairLift[K+1],U);
         const FVector3f N(Locks.N[I]);
         Locks.N[I]=FVector((N-(Side*SlopeY+Up*SlopeZ)*(N.Dot(Back)*T/Pitch)).GetSafeNormal());
+    }
+    if (Driver && Driver->Car().Kind==EAnzuVehicle::Chair)
+    {
+        const double Seated=FMath::SmoothStep(.12,.85,double(DriveBlend));
+        for (int32 I=0;I<Locks.P.Num();++I)
+        {
+            auto& P=Locks.P[I];
+            const double Depth=FMath::SmoothStep(0.,22.,137.-P.Z);
+            const double End=FMath::SmoothStep(0.,39.,119.-P.Z);
+            const double Over=FMath::SmoothStep(0.,20.,129.-P.Z);
+            const double Curve=5.+21.*Depth+12.4*End;
+            const double Delta=Curve-P.X;
+            const double Offset=(Delta+FMath::Sqrt(Delta*Delta+5.))*Seated*.5;
+            const double ChairLift=Seated*(3.2*Over+9.2*End);
+            const double Narrow=FMath::Max(0.,FMath::Abs(P.Y)-13.);
+            P.Y-=FMath::Sign(P.Y)*Narrow*.774*Seated*FMath::SmoothStep(.0,10.,132.-P.Z);
+            P.X+=Offset+Seated*End*Driver->BoostEffect()*7.;
+            P.Z+=ChairLift+Seated*End*Driver->BoostEffect()*5.;
+        }
     }
     SubmitSection(HairId,{});
 }

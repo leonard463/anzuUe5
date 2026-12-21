@@ -37,7 +37,7 @@ def special(t):
     t.stone.append(rect(-72.9,-296.37,-68.844,-294.77))
     t.stone.append(rect(-51.68,-364.13,-48.22,-294.775))
     # The parking entrance is flush with the channel. No sidewalk lip across
-    # the car doors, and the first bay stays empty in the view from the post.
+    # the car doors, and the long bay has clearance for a sedan.
     apron=rect(-30.18,-284.337,-20.324,-275.459)
     t.kerb=clean(t.kerb.difference(apron))
     t.verge=clean(t.verge.difference(apron))
@@ -57,13 +57,13 @@ def special(t):
         for s in (-1,1):
             signs.roundbox(77,ground(-27.212,yc+s*.575,.061),(.191,.53,.114),.022,steps=2)
         mark((-27.876,y),(-27.876,y+2.391),.082,91)
+        if i==1:continue
         # The recessed flap lock lies flat between the axles.
         signs.roundbox(99,ground(-24.816,yc,.023),(.378,1.54,.049),.016,steps=2)
         signs.roundbox(90,ground(-24.806,yc,.057),(.298,1.46,.031),.012,steps=2)
         for side in [-1,1]:signs.box(73,ground(-24.805,yc+side*.436,.076),(.302,.128,.007))
-        if i==0:continue
-        kind,color,yaw=('Hybrid','Pearl',-.87) if i==1 else ('Kei','Cypress',1.3)
-        x=-25.38 if i==1 else -25.793
+        kind,color,yaw=[('Touring','Carbon',-.35),('Hybrid','Pearl',-.46),('Kei','Cypress',.85)][i]
+        x=[-25.23,-25.38,-25.74][i]
         p=(x,yc,post_surface(x,yc)+.003)
         park(k,kind,color,p,yaw,*slope(p,axis(yaw),post_surface))
     # Raised edge, guard and sign remain on the cross street only.
@@ -78,7 +78,7 @@ def special(t):
     for side in (-1,1):
         mark((-30.31,-284.315+side*.049),(-26.374,-284.315+side*.049),.19,77,.107)
     # A stepped retaining course supports the uphill neighbour behind the meter.
-    # Keep the sign legible and leave the entrance and the first stall open.
+    # Keep the sign legible and leave the entrance and leave a clear approach.
     a,b=-30.46,-21.85
     yy=-275.678
     z=-7.985
@@ -157,7 +157,7 @@ def parking(t):
     t.lots.extend([car_park,parcel(pv(-1.66,10.62),a,6.3,6.02)])
     t.drive.append(parcel(pv(-1.66,12.42),a,6.12,3.54))
     t.path([pv(8.61,4.)[:2],pv(8.4,10.48)[:2],(31.68,-62.54)],1.97)
-    k.put(181,pv(-5.23,11.56),82,range_m=111)
+    t.parking_mirror=(pv(-5.23,11.56),pv(-2.15,9.15),pv(-1.66,16.61))
     for s in (-1,1):
         x=5.679*s-.86
         for j in range(7):
@@ -168,12 +168,23 @@ def parking(t):
             if j==0 and s==-1:continue
             y+=1.307
             for d in (-1,1):m.box(77,pv(x+1.752*s,y+d*.58,.058),(.189,.537,.124),a)
-            if (s,j) in [(1,1),(1,3),(-1,4)]:continue
-            kind,color=([('Kei','Cloud'),('Touring','Carbon'),('Hybrid','Pearl'),('Kei','Aegean'),('Grand','Quartz')] if s==1 else
-                    [('Hybrid','Pearl'),('Grand','Pearl'),('Hybrid','Port'),('Touring','Pewter'),('Hybrid','Cloud'),('Kei','Pearl')])[j]
-            q=pv(x-.134*s,y,.005)
-            yaw=a+(180 if s==1 else 0)+sin(j+9*s)*1.42
+            plan={
+                (-1,1):('Grand','Pearl','AnriOffice'),
+                (-1,2):('Kei','Port',''),
+                (-1,3):('Supra','Modena',''),
+                (-1,5):('Hybrid','Celeste','AnzuAlice'),
+                (1,0):('Touring','Quartz','AnriSchool'),
+                (1,1):('Hybrid','Carbon',''),
+                (1,2):('Kei','Pewter',''),
+                (1,3):('Touring','Pearl',''),
+                (1,4):('Kei','Pearl','AnzuSchool'),
+            }
+            if (s,j) not in plan:continue
+            kind,color,wrap=plan[s,j]
+            q=pv(x-(.112 if kind!='Kei' else -.147)*s,y,.005)
+            yaw=a+(180 if s==1 else 0)+sin(j+7*s)*.68
             park(k,kind,color,q,yaw,*slope(q,axis(yaw)))
+            if wrap:k.traffic[-1]['wrap']=wrap
         for j in range(11):
             y=-6.88+1.382*j
             t.shrub(pv((-10.39 if s<0 else 10.19),y,-.063),(.673,.915,.969),j*53)
@@ -240,6 +251,7 @@ def parcel_stock(k):
     shell.export(k)
 
 def frontages(t):
+    t.empty_bays=[]
     k=t.kit
     rng=Random(301416)
     parcel_stock(k)
@@ -376,6 +388,7 @@ def frontages(t):
                         if rng.random()<.752:
                             family=rng.choice(fleet)
                             park(k,family,rng.choice(paints),q,angle,pitch,roll)
+                        else:t.empty_bays.append((q,angle,pitch,roll))
                     if not carbay and not colonial and rng.random()<.447:
                         z=p(-1.5,b-.371)
                         t.plant(2513,z,rng.uniform(.849,1.142),yaw-17)

@@ -29,6 +29,21 @@ for side in ('L','R'):
             pos = np.array(arm.matrix_world @ point)[[0,2,1]] * scale + origin
             manifest['points'].append(dict(zip('xyz',pos.tolist())))
 
+guides = json.loads(arm.data.get('anri_guides','[]'))
+manifest['hairGuides'] = []
+next_joint = 320
+for guide in guides:
+    names = guide.pop('bones')
+    chain = [arm.data.bones[key] for key in names]
+    points = []
+    for key in names:
+        bones[key] = next_joint
+        next_joint += 1
+    for p in [b.head_local for b in chain] + [chain[-1].tail_local]:
+        pos = np.array(arm.matrix_world @ p)[[0,2,1]]*scale + origin
+        points.append(dict(zip('xyz',pos.tolist())))
+    manifest['hairGuides'].append(dict(**guide,points=points))
+
 def bind(obj):
     skin = np.zeros(len(obj.data.vertices),influence)
     groups = {g.index:bones[g.name] for g in obj.vertex_groups if g.name in bones}

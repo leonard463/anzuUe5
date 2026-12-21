@@ -153,6 +153,9 @@ FAnzuRest::FSpot FAnzuRest::FindSpot(FName Key,FVector P) const
             const FVector Toilet=LidHome.GetLocation()+FVector(28.,0.,-1.3);
             if (Z>.103 && Z<3.078 && X> -14.898 && X< -12.462 && Gap(Toilet)<146.)
                 return {TEXT("wc"),Toilet,Forward,NAME_None,false,TEXT("开盖坐下")};
+            // Stay on the open side of the glass divider, also when approaching from the mat.
+            if (bUse && X> -6.45 && X< -5.19 && Z>.59 && Z<3.16)
+                return {TEXT("shower"),At(-5.838,4.346,1.776),-Right,NAME_None,false,TEXT("淋浴")};
             // Tub rim X [-9.393,-6.867], Z [.392,1.908]. Water at 5.060 m.
             if (X> -10.42 && X< -6.61 && Z>.16 && Z<3.05 && Gap(At(-8.13,4.32,1.15))<213.)
                 return {TEXT("bath"),At(-7.58,5.077,1.15),-Forward,NAME_None,false,TEXT("泡澡")};
@@ -256,6 +259,7 @@ FAnzuRest::FSpot FAnzuRest::FindSpot(FName Key,FVector P) const
 FString FAnzuRest::Hint(FVector Feet,const FString& KeyText) const
 {
     if (bRising) { return {}; }
+    if (Action==TEXT("shower")) return KeyText+TEXT("  关水离开");
     if (Action==TEXT("study")) return KeyText+TEXT("  放下笔起身");
     if (Action==TEXT("crepe")) return KeyText+(HomeAge>=10.65f?TEXT("  可丽饼已装盘，离开"):TEXT("  结束烹饪"));
     if (Active()) { return KeyText+TEXT("  结束互动"); }
@@ -339,7 +343,7 @@ bool FAnzuRest::Use(FName Key,FVector Feet,float Heading)
         Place=Spot.Surface;
         Duration=FMath::Clamp(float(FVector::Dist2D(Start,Place)/176.),.48f,1.02f);
     }
-    if (Action==TEXT("bath")) { Place=Spot.Surface; }
+    if (Action==TEXT("bath") || Action==TEXT("shower")) { Place=Spot.Surface; }
     if (Action==TEXT("mirror"))
     {
         Place=Spot.Surface;
@@ -441,11 +445,6 @@ void FAnzuRest::Finish()
         Chair.Reset();
     }
     if (Action==TEXT("wc")) { Lid->SetWorldTransform(LidHome); }
-    if (Action==TEXT("bath"))
-    {
-        Map->Furnishing(TEXT("BGFoldedSchool"))->SetVisibility(false,true);
-        Map->Furnishing(TEXT("BGFoldedAlice"))->SetVisibility(false,true);
-    }
     if (Pages.IsValid()) { Pages->SetVisibility(false,true); }
     if (!HasDoll()) { Toy->SetVisibility(false,true); }
     Figure->SetWorldLocationAndRotation(Start,Initial);
@@ -529,6 +528,12 @@ void FAnzuRest::Approach(float& Heading)
         const float T=Step(Phase,0.f,Duration);
         Root=FMath::Lerp(Start,Place,T);
         Q=FQuat::Slerp(Initial,FRotator(0.,180.+MirrorAngle,0.).Quaternion(),T);
+    }
+    else if (Action==TEXT("shower"))
+    {
+        const float U=Step(Phase,0.f,.65f);
+        Root=FMath::Lerp(Start,Place,U);
+        Q=FQuat::Slerp(Initial,Seat,U);
     }
     else if (Action==TEXT("pray")) { Q=FQuat::Identity; }
     else if (Action==TEXT("wc"))
@@ -641,22 +646,17 @@ bool FAnzuRest::Tick(float Dt,bool bPhoto,bool bUniform,bool bNoShoes,FAnzuRig& 
         // its usual quarter-turn, even if pressed part way through.
         if (!bRising && Phase>=Duration && MirrorGoal==0.f)
             HomeAge=FMath::Min(HomeAge+Dt,15.f);
-        const bool bPerform=MirrorGoal==0.f && !bRising && HomeAge>1.4f && HomeAge<14.1f;
+        const bool bPerform=MirrorGoal==0.f && !bRising && HomeAge>1.4f && HomeAge<14.38f;
         MirrorBlend=FMath::FInterpConstantTo(MirrorBlend,bPerform?1.f:0.f,Dt,bPerform?3.6f:5.6f);
         if (MirrorBlend<.01f) MirrorAngle=FMath::FInterpConstantTo(MirrorAngle,MirrorGoal,Dt,174.f);
     }
     if (Working() && !bRising && Phase>=Duration) HomeAge+=Dt;
     Approach(Heading);
     if (Action==TEXT("read") || Action==TEXT("grass")) { Book(Rig.bAnri); }
-    if (Action==TEXT("bath"))
-    {
-        Map->Furnishing(TEXT("BGFoldedAlice"))->SetVisibility(!bUniform,true);
-        Map->Furnishing(TEXT("BGFoldedSchool"))->SetVisibility(bUniform,true);
-    }
     FName Name=Action==TEXT("mirror")?FName(TEXT("idle")):Action;
     if (Action==TEXT("bath") || Action==TEXT("wc") || bCompact) { Name=TEXT("sit"); }
     if (Action==TEXT("study")) Name=TEXT("sit");
-    if (Action==TEXT("crepe")) Name=TEXT("idle");
+    if (Action==TEXT("crepe") || Action==TEXT("shower")) Name=TEXT("idle");
     if (Action==TEXT("sit") && bRail && !Rig.bAnri && Age<4.78f) { Name=TEXT("hug"); }
     bBare=bNoShoes;
     Rig.Furniture=this;
@@ -672,6 +672,7 @@ bool FAnzuRest::BesideFixture(FVector Feet) const
     const auto Fixture=FindSpot(TEXT("F"),Feet);
     if (Fixture.Type==TEXT("mirror") || Fixture.Type==TEXT("crepe") || Fixture.Type==TEXT("study")) return true;
     if (Fixture.Type==TEXT("wc")) return FVector::Dist2D(Fixture.Surface,Feet)<133;
+    if (Fixture.Type==TEXT("shower")) return true;
     if (Fixture.Type==TEXT("bath")) return FVector::Dist2D(Fixture.Surface,Feet)<137;
     return false;
 }

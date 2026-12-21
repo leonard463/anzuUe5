@@ -2,6 +2,7 @@
 #include "AnzuGameMode.h"
 #include "AnzuHorizon.h"
 #include "AnzuDistrict.h"
+#include "AnzuHome.h"
 #include "AnzuMenu.h"
 #include "Camera/CameraComponent.h"
 #include "Components/DirectionalLightComponent.h"
@@ -245,9 +246,10 @@ void AAnzuWalker::RefreshSky()
         Gaslights[I]->SetVisibility(Lamps>.005f);
         Gaslights[I]->SetIntensity(C.Lamps[I]*Lamps);
     }
-    if (Map && Map->LanternGlass) Map->LanternGlass->SetScalarParameterValue(TEXT("Power"),1.f+132.f*Lamps);
-    if (Map && Map->ParkGlass) Map->ParkGlass->SetScalarParameterValue(TEXT("Fill"),125.f*Lamps);
-    if (DeckLens) DeckLens->SetScalarParameterValue(TEXT("Fill"),148.f*Lamps);
+    if (Map && Map->Home) { Map->Home->Illuminate(Lamps,Shadow,Cover,Warm,Sun->GetForwardVector()); }
+    if (Map && Map->LanternGlass) Map->LanternGlass->SetScalarParameterValue(TEXT("Power"),1.f+178.f*Lamps);
+    if (Map && Map->ParkGlass) Map->ParkGlass->SetScalarParameterValue(TEXT("Fill"),173.f*Lamps);
+    if (DeckLens) DeckLens->SetScalarParameterValue(TEXT("Fill"),191.f*Lamps);
     for (auto& Light:Clerestory)
     {
         Light->SetIntensity(Shadow*(6190.f-2510.f*Cover-3310.f*Warm));

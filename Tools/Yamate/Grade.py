@@ -32,6 +32,19 @@ def post_surface(x,y):
     # Coin parking is an independent crossfall, not the continuation of the hill.
     # 1.4% longitudinal fall and 0.65% drainage across the stall.
     return -7.912+.014*(y+284.28)+.0065*(x+25.37)
+def bluff_ramp(y):
+    # Integrate the road gradient at the toe of the slope. Match both value
+    # and derivative to the unmodified bus stop and the Motomachi crossing.
+    def arc(at,span):
+        d=max(0.,y-at)
+        return d-span*.5 if d>=span else d*d/(2.*span)
+    main=7.12/55.
+    rise=(main*39.-.033*11.5)/26.
+    return -7.92+.033*arc(-285.,3.)+(rise-.033)*arc(-276.,8.)+(main-rise)*arc(-249.,6.)
+
+def apron_height(x,y):
+    return .082*ease(-20.337,-22.512,x)*ease(-285.,-284.19,y)*ease(-273.02,-275.66,y)
+
 def field(x,y):
     if y<=-285:
         return -7.92+.78*ease(25,66,x)*sin(.041*y)+ease(-105,-153,x)*1.85
@@ -42,14 +55,19 @@ def field(x,y):
         merge=ease(-20.1,-26,x)*ease(-258,-275,y)
         h=lin(main,rear,merge)
         h+=(.78*sin(.041*y)*ease(25,66,x)+1.85*ease(-105,-153,x))*ease(-230,-285,y)
-        if -32.5<x< -14.32 and -285.<y< -267.:
-            # The street is initially shallow at the junction. A twisted apron
-            # connects it to the graded stalls, then the hill resumes uphill.
-            w=ease(-285.,-283.12,y)*ease(-267.,-275.52,y)*ease(-14.32,-19.93,x)*ease(-32.5,-29.68,x)
-            h=lin(h,-7.92+.057*(y+285.),w)
-            bay=ease(-285.,-284.19,y)*ease(-273.02,-275.66,y)*ease(-32.5,-30.01,x)
-            inset=sat((-x-20.338)/2.174)
-            h=lin(h,post_surface(x,y)-.082,bay*inset)
+        if -32.5<x< -2.8 and y< -242.99:
+            hill=bluff_ramp(y)
+            side=ease(-266.,-272.,y)
+            street=ease(lin(-25.6,-32.5,side),lin(-20.5,-30.01,side),x)*ease(-2.8,-7.8,x)*ease(-243.,-257.,y)
+            h=lin(h,hill,street)
+            # The mouth shares the exact road cross section right through the drain.
+            # The driveway gains its height over 2.175 m instead of a kerb step.
+            if x< -20.337:
+                bay=ease(-285.,-284.19,y)*ease(-270.12,-275.66,y)*ease(-32.5,-30.01,x)*ease(-20.337,-22.512,x)
+                h=lin(h,post_surface(x,y)-.082,bay)
+            if x> -15.34:
+                landing=ease(-15.34,-13.18,x)*ease(-2.8,-5.2,x)*ease(-269.1,-276.3,y)
+                h=lin(h,-7.92+.006*max(0.,y+284.8),landing)
         return h
     # The school ridge and the western residential terraces rise independently.
     west=ease(-55,-153,x)
@@ -67,6 +85,8 @@ def grade(x,y):
     s=ease(-60,-44,y)*ease(-159,-104,x)
     return lin(field(x,y),garden_grade(x,y)-.082,s)
 def level(x,y):
+    if -23.<x< -20.3 and -284.34<=y<=-275.45:
+        return grade(x,y)+apron_height(x,y)
     return grade(x,y)+.082
 
 def smooth(points,res=6):

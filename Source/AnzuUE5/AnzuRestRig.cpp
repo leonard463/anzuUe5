@@ -290,13 +290,17 @@ void FAnzuRig::Footing(float Dt,bool bShoeless)
             const float Phase=FMath::Frac(Move.Cycle+(I==0?0.f:.5f))-.5f;
             const float Half=FMath::Lerp(.208f,.132f,Move.Run);
             const float U=Phase/Half;
+            const float AnkleTravel=Target.X-Joints[Leg].Position.X;
+            const float SideStep=FMath::Clamp(-AnkleTravel*Move.StrideAxis.Y,-8.5f,8.5f);
+            Target.X-=AnkleTravel*(1.f+Move.StrideAxis.X);
+            Target.Y=MidY+Side*FMath::Max(3.7f,Side*(Target.Y+SideStep-MidY));
             Contact=(1.f-AnzuPose::Ease(FMath::Abs(U),.63f,1.f))*Move.Weight;
             if (Contact>0.f)
             {
                 if (!Foot.bFixed)
                 {
                     FVector3f Plant=Target;
-                    Plant.X=Phase*Move.Distance;
+                    Plant.X=-Move.StrideAxis.X*Phase*Move.Distance;
                     Foot.Anchor=Basis.TransformPosition(FVector(Plant));
                     Foot.bFixed=true;
                 }
@@ -304,6 +308,7 @@ void FAnzuRig::Footing(float Dt,bool bShoeless)
                 const FVector3f Delta(Locked.X-Target.X,Locked.Y-Target.Y,0);
                 Target+=Delta.GetClampedToMaxSize(11.f)*Contact;
                 Roll=6.f*(1.f-AnzuPose::Ease(U,-.95f,-.23f))-15.f*AnzuPose::Ease(U,.25f,.96f);
+                Roll*=-Move.StrideAxis.X;
             }
             else { Foot.bFixed=false; }
         }
@@ -424,6 +429,7 @@ void FAnzuRig::Respond()
 
 void FAnzuRig::ActionsAfterSample(float Dt)
 {
+    if (Driver) { AtWheel(); return; }
     if (Furniture) { Furniture->Pose(*this); }
     else if (Rim>0.f) { Clamber(); }
     else if (Mounted>0) { Straddle(); }
@@ -465,7 +471,8 @@ void FAnzuRest::Support(FAnzuRig& Rig)
     const float Lower=Ease(Phase,.292f,.867f);
     const bool bStretch=Action==TEXT("lie") && !bCompact;
     const float LiftFeet=bStretch?Ease(Phase,.847f,1.118f):0.f;
-    const float Uncurl=bStretch?Ease(Phase,1.256f,1.69f):0.f;
+    const float Uncurl=bStretch?Ease(Phase,1.08f,1.615f):0.f;
+    const float Extend=Action==TEXT("lie")?Ease(Phase,.865f,bCompact?1.57f:1.41f):0.f;
     const float Up=LiftFeet*(1-Uncurl);
     const float Floor=FloorZ-Figure->GetComponentLocation().Z;
     const float Top=SurfaceZ-Figure->GetComponentLocation().Z;
@@ -522,7 +529,31 @@ void FAnzuRest::Support(FAnzuRig& Rig)
             const float Above=Top+FMath::Max(Pad+1.f,8.f)+Up*8.5f;
             Goal.Z=FMath::Lerp(Goal.Z,Above,LiftFeet);
         }
-        if (!bStretch)
+        if (Extend>0.f)
+        {
+            // Match the actual upper/lower leg span. The usual two-link
+            // solver deliberately keeps 1 mm of slack and cannot fully extend.
+            const float Span=(J[Leg+1].Position-Thigh.Position).Size()+
+                             (Ankle.Position-J[Leg+1].Position).Size();
+            const float FootPitch=bCompact?30.f:(bBare?72.f:68.f);
+            const FQuat4f Resting=Euler(FootPitch,-Side*6.f,Side*3.5f);
+            const float RearHeel=-Resting.RotateVector({5.3f,0,-Sole}).Z;
+            const float Surface=bCompact?Floor:Top;
+            const float Height=Surface+FMath::Max(RearHeel+.45f,bBare?7.3f:8.f);
+            const float DZ=FMath::Clamp(Height-Thigh.Position.Z,-Span*.946f,Span*.54f);
+            const float DY=Side*(bCompact?2.4f:1.5f);
+            const float DX=-FMath::Sqrt(FMath::Max(0.f,Span*Span-DZ*DZ-DY*DY));
+            const FVector3f Straight(DX,DY,DZ);
+            const FVector3f Direction=FMath::Lerp(Goal-Thigh.Position,Straight,Extend);
+            const float Settle=Ease(Extend,.34f,1.f);
+            if (Settle<1.f)
+                Rig.Reach(Leg,Leg+1,Foot,Thigh.Position+Direction,{-1.f,Side*.043f,1.f},1.f);
+            Rig.Aim(Leg,Leg+1,Direction,Settle);
+            Rig.Aim(Leg+1,Foot,Direction,Settle);
+            Rotation=FQuat4f::Slerp(Rotation,Resting,Extend);
+            Rig.Rotate(Foot,Rotation*J[Foot].Rotation.Inverse());
+        }
+        else if (!bStretch)
         {
             SeatLeg(Rig,Leg,Goal,Rotation,Sit);
         }
@@ -598,7 +629,58 @@ void FAnzuRest::ReclineHands(FAnzuRig& Rig,bool bUniform)
 void FAnzuRest::Pose(FAnzuRig& Rig)
 {
     if (bSeatMotion) Support(Rig);
-    else if (Action==TEXT("sit") || Action==TEXT("bath") || Action==TEXT("wc"))
+    else if (Action==TEXT("shower"))
+    {
+        using namespace AnzuPose;
+        auto& J=Rig.Joints;
+        const float Lift=Ease(Phase,.31f,.915f);
+        const float Rub=Ease(Age,.94f,1.86f)*Lift;
+        const float Sway=FMath::Sin(1.45f*Age);
+        const float ArcPhase=Age*4.14f+.48f*Sway;
+        Rig.Bend(125,3.f*Lift,3.6f*Sway*Rub);
+        Rig.Bend(127,9.f*Lift+Rub*2.4f*FMath::Sin(2.15f*Age),-4.1f*Sway*Rub);
+        Rig.Bend(128,4.5f*Lift);
+        for (const int32 Arm:{212,233})
+        {
+            const float Sign=Arm==212?1.f:-1.f;
+            const float Travel=Ease(Phase,.25f+(Sign<0?.083f:0.f),.907f);
+            const float Out=FMath::Sin(Travel*UE_PI);
+            const float Sweep=Sign*Rub*FMath::Sin(ArcPhase);
+            const float Roll=Sign*Rub*FMath::Cos(ArcPhase);
+            const int32 Wrist=Arm+4;
+            const FVector3f Head=J[128].Position;
+            const FVector3f Target=Head+FVector3f(5.6f+2.1f*Roll-21.f*Out,
+                Sign*(16.8f+9.7f*Out+.8f*Roll),7.2f+3.55f*Sweep-9.f*Out);
+            Rig.Reach(Arm,Arm+2,Wrist,Target,FVector3f(-1.f,.68f*Sign,.03f+.16f*Roll),Travel);
+            const FVector3f Along=FVector3f(.76f,-.48f*Sign,.53f+.12f*Roll).GetSafeNormal();
+            const FVector3f In=FVector3f(-.48f,-Sign,-.22f);
+            const FVector3f BindAlong=J[Wrist+7].Rest-J[Wrist].Rest;
+            const FVector3f Span=(J[Wrist+4].Rest-J[Wrist+13].Rest)*(-Sign);
+            const auto Bind=FRotationMatrix44f::MakeFromXZ(BindAlong,FVector3f::CrossProduct(BindAlong,Span)).ToQuat();
+            const auto Palm=FRotationMatrix44f::MakeFromXZ(Along,In).ToQuat()*Bind.Inverse();
+            Rig.Rotate(Wrist,FQuat4f::Slerp(FQuat4f::Identity,Palm*J[Wrist].Rotation.Inverse(),Travel));
+            for (int32 K=0;K<4;++K)
+            {
+                const int32 Finger=Wrist+4+K*3;
+                const FVector3f D0=Along+FVector3f(0,0,(1.5f-K)*.14f);
+                Rig.Aim(Finger,Finger+1,D0+In*.16f,Travel);
+                Rig.Aim(Finger+1,Finger+2,D0+In*.49f,Travel);
+            }
+        }
+    }
+    else if (Action==TEXT("bath"))
+    {
+        // Rest the heels inside the deep end instead of hanging the shins through the porcelain.
+        for (int32 Leg:{5,9})
+        {
+            const float Side=Leg==5?1.f:-1.f;
+            const FVector3f Neck=Rig.Joints[127].Position;
+            Rig.Reach(Leg,Leg+1,Leg+2,Neck+FVector3f(-63.f,Side*10.2f,-45.f),
+                FVector3f(-.15f,Side*.09f,1.f),1.f);
+            Rig.Aim(Leg+2,Leg+3,FVector3f(-1.f,Side*.12f,.38f),1.f);
+        }
+    }
+    else if (Action==TEXT("sit") || Action==TEXT("wc"))
     {
         const float W=Action==TEXT("wc")?AnzuPose::Ease(Phase,1.65f,2.29f):AnzuPose::Ease(Phase,.38f,.82f);
         if (W>0.f)

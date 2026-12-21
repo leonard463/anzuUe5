@@ -66,7 +66,8 @@ avatar_only = motion_only or '-anzuavatar' in u.SystemLibrary.get_command_line()
 avatar_mats = {n['mat'] for n in scene['nodes'] if n['group']=='Avatar' and n['mesh']>=0}
 for i in avatar_mats:
     materials[i]['avatar']=True
-hosiery_only = '-anzuhosiery' in u.SystemLibrary.get_command_line().lower()
+hosiery_color_only = '-anzuwhitefiber' in u.SystemLibrary.get_command_line().lower()
+hosiery_only = hosiery_color_only or '-anzuhosiery' in u.SystemLibrary.get_command_line().lower()
 wardrobe_only = hosiery_only or '-anzuwardrobe' in u.SystemLibrary.get_command_line().lower()
 fabrics = {
     6: ('Poplin',5.5,.28,.685,.22), 7: ('Twill',3.6,.145,.409,.095),
@@ -143,6 +144,10 @@ float incidence=rsqrt(.048+.952*cosEye*cosEye);
 float strandCover=1.-exp(-thickness*incidence);
 FabricOpacity=saturate(lerp(strandCover,.957+.02*rib,cuff));
 float3 yarnColor=Dye.rgb*lerp(float3(.887,.937,.993),float3(.979,.988,1.),cuff);
+float whiteMask=smoothstep(.16,.70,min(YarnTint.r,min(YarnTint.g,YarnTint.b)));
+float fiberValue=saturate(dot(yarnColor,float3(.2126,.7152,.0722)));
+float3 whiteThread=float3(1.,.994,.985)*(.64+.36*fiberValue);
+yarnColor=lerp(yarnColor,whiteThread,whiteMask*saturate(WhiteFiber));
 yarnColor*=1.+.075*stitch+.061*variation+.047*rib-.065*join+.032*ridge;
 float3 cloth=yarnColor*(1.+FiberFalloff*.35*rim);
 float2 sparkleUV=KnitUV/float2(9.,8.)+float2(step(0.,anchor.y)*.337,.14);
@@ -155,7 +160,12 @@ FabricNormal=normalize(n+grad*DepthScale*(detail+.54*cuff)/max(1.,length(grad)))
 FabricRough=clamp(YarnRough+.154*cuff+.032*zone-.078*silk+.085*variation-.083*stitch-.13*glints+.032*(1.-yarnDetail),.29,.79);
 FabricSpec=saturate(SpecLevel+.13*glints+.047*silk-.11*cuff);
 FabricFuzz=sqrt(saturate(yarnColor))*(.42+.13*cuff+FiberFalloff*rim);
-FabricFill=yarnColor*AmbientFill;
+float invExposure=clamp(View.OneOverPreExposure,0.,60000.);
+float ambientLevel=lerp(.18,1.,smoothstep(35.,480.,invExposure));
+float sunFacing=smoothstep(.04,.77,dot(n,KeyDirection.rgb));
+float wrapWeight=lerp(.81,1.,cosEye)*(1.-.74*sunFacing);
+float whiteBounce=whiteMask*clamp(WhiteShadowLift,0.,.35)*ambientLevel*wrapWeight;
+FabricFill=yarnColor*(AmbientFill+invExposure*whiteBounce);
 return cloth;
 """
     if knit:
@@ -303,7 +313,7 @@ def build_textures():
     result={}
     tasks=[]
     for path,role in sorted(paths.items()):
-        if motion_only or (wardrobe_only and path not in yarn_paths and path!='Textures/White20D_2K.png'):
+        if motion_only or hosiery_color_only or (wardrobe_only and path not in yarn_paths and path!='Textures/White20D_2K.png'):
             result[path]=lib.load_asset(out+'/Textures/T_'+Path(path).stem.replace('-','_'))
             continue
         if weather_only and path!='YamateWear.png':
@@ -521,7 +531,13 @@ def master(m):
                         ('FiberFalloff',scalar('FiberFalloff',.22,3220)),
                         ('Lustre',scalar('Lustre',.66,3370)),
                         ('SpecLevel',scalar('FibreSpecular',.405,3520)),
-                        ('AmbientFill',scalar('Fill',.012,3670))]
+                        ('AmbientFill',scalar('Fill',.012,3670)),
+                        ('YarnTint',tint),
+                        ('WhiteFiber',scalar('WhiteFiber',.93,3940)),
+                        ('WhiteShadowLift',scalar('WhiteShadowLift',.22,4090)),
+                        ('KeyDirection',expr('VectorParameter',-1440,4250,parameter_name='KeyDirectionWS',
+                                             default_value=u.LinearColor(0,0,1,1),
+                                             use_custom_primitive_data=True,primitive_data_index=8))]
             edit.add_custom_input(fabric,'CoverMap')
             connect(albedo if garment==12 else vc,'A',fabric,'CoverMap')
             edit.add_custom_output(fabric,'FabricOpacity',u.CustomMaterialOutputType.CMOT_FLOAT1)
@@ -645,6 +661,9 @@ for index,m in enumerate(materials):
     water=mode=='Water'
     sea=m['shader']=='Yamate/Pacific'
     tint=[max(0,m['tint'][k])**2.2 for k in 'rgb']
+    school_socks=m.get('garment')==25 and m['label']=='Costume-21-25'
+    if school_socks:
+        tint=[.705,.714,.786]
     if water:
         tint=[.015,.155,.225] if sea else [.13,.54,.59]
     edit.set_material_instance_vector_parameter_value(inst,'Tint',u.LinearColor(*tint,1.))
@@ -672,9 +691,11 @@ for index,m in enumerate(materials):
         if textile=='Jersey':
             params.update(RibCount=196. if tag==25 else 180.,WeltWidth=2.05 if tag==25 else 2.25,
                           FiberFalloff=.32,Lustre=.46,FibreSpecular=.393,
-                          OpticalDepth=.416,Fill=.033)
+                          OpticalDepth=.416,Fill=.033,WhiteFiber=.93,WhiteShadowLift=.22)
             if tag==25:
                 params.update(OpticalDepth=.94,Rough=.48,Lustre=.34)
+            if school_socks:
+                params['WhiteFiber']=.50
     for k,v in params.items():
         edit.set_material_instance_scalar_parameter_value(inst,k,float(v))
     for k in maps:

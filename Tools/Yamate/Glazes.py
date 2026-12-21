@@ -17,7 +17,7 @@ scans={
     82:('Roof','rough_plaster_03',1.83,.23),
     103:('Garden','aerial_grass_rock',3.87,.78),
     104:('Garden','aerial_grass_rock',3.87,.78),
-    107:('Pavers','red_brick_03',1.64,.38),
+    107:('Pavers','concrete_wall_007',2.95,.28),
     108:('Sandstone','rough_plaster_03',1.63,.44),
     163:('PeaStone','asphalt_04',1.63,.62),
     175:('Humus','bark_willow_02',1.02,.84),
@@ -175,9 +175,10 @@ tone*=.957+.105*flake.a;
     models[key]=m
     return m
 
+build('Pavers',107)
 for tag,(index,r,g,b,rough,metal) in finishes.items():
     model=scans[index][0] if index in scans else 'Anodized'
-    if tag in ('Pearl','Cloud','Quartz','Carbon','Aegean','Port','Pewter','Cypress','Ruby','Lens'):model='Clearcoat'
+    if tag in ('Pearl','Cloud','Quartz','Carbon','Aegean','Port','Pewter','Cypress','Ruby','Lens','Rosso','Modena','Corsa','Pacific','Celeste','Ivory','Lagoon'):model='Clearcoat'
     if tag in ('LightGlass','PrivacyGlass'):model='AutomotiveGlass'
     if tag.startswith('LED'):model='Signal'
     parent=build(model,index)
@@ -185,9 +186,44 @@ for tag,(index,r,g,b,rough,metal) in finishes.items():
     edit.set_material_instance_parent(item,parent)
     edit.clear_all_material_instance_parameters(item)
     edit.set_material_instance_vector_parameter_value(item,'Tint',u.LinearColor(r,g,b,1.))
-    for k,v in [('Rough',rough),('Metal',metal),('Density',.756 if tag=='PrivacyGlass' else .483),('Power',42. if tag=='LEDClock' else 2.4)]:
+    for k,v in [('Rough',rough),('Metal',metal),('Density',.815 if tag=='PrivacyGlass' else .259),('Power',42. if tag=='LEDClock' else 2.4)]:
         if k=='Density' and model!='AutomotiveGlass' or k=='Power' and model!='Signal':continue
         edit.set_material_instance_scalar_parameter_value(item,k,float(v))
     edit.update_material_instance(item)
     save(item)
 u.log('Yamate surfaces ready: %d parents, %d variants'%(len(models),len(finishes)))
+
+def vinyl(name):
+    title='T_Vinyl_'+name
+    path=base/'Art/YamateVinyl'/(name+'.png')
+    destination='/Game/Anzu/Textures'
+    record=u.AssetImportTask()
+    for prop_name,val in dict(automated=True,async_=False,save=False,replace_existing=True,
+                              replace_existing_settings=True,filename=str(path),
+                              destination_path=destination,destination_name=title).items():
+        record.set_editor_property(prop_name,val)
+    tools.import_asset_tasks([record])
+    source=next(t for t in record.get_objects() if isinstance(t,u.Texture2D))
+    source.set_editor_property('srgb',True)
+    source.set_editor_property('virtual_texture_streaming',False)
+    source.set_editor_property('address_x',u.TextureAddress.TA_CLAMP)
+    source.set_editor_property('address_y',u.TextureAddress.TA_CLAMP)
+    source.set_editor_property('compression_settings',u.TextureCompressionSettings.TC_BC7)
+    save(source)
+    m=asset('M_Vinyl_'+name,u.Material,u.MaterialFactoryNew)
+    edit.delete_all_material_expressions(m)
+    edit.set_base_material_usage(m,u.MaterialUsage.MATUSAGE_NANITE,True)
+    m.set_editor_property('shading_model',u.MaterialShadingModel.MSM_CLEAR_COAT)
+    sample=edit.create_material_expression(m,u.MaterialExpressionTextureSample,-535,-192)
+    sample.set_editor_property('texture',source)
+    prop(sample,'BASE_COLOR','RGB')
+    for i,(key,r) in enumerate([('ROUGHNESS',.294),('METALLIC',.032),('CUSTOM_DATA_0',.82),('CUSTOM_DATA_1',.168)]):
+        scalar=edit.create_material_expression(m,u.MaterialExpressionConstant,-339,100+i*118)
+        scalar.set_editor_property('r',r)
+        prop(scalar,key)
+    errors=edit.recompile_material(m)
+    if errors:raise RuntimeError(name+' '+str(errors))
+    save(m)
+
+for design in ('AnriOffice','AnriSchool','AnzuAlice','AnzuSchool','AnriDisc','AnzuDisc'):vinyl(design)
+u.log('Yamate vinyl ready: four passenger car wraps and two rear disc prints')

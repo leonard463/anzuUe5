@@ -66,6 +66,7 @@ int32 UAnzuBakeCommandlet::Main(const FString& Params)
         }
     }
     int32 Baked=0;
+    const bool bHomeOnly=bFacades && !bPlan && FParse::Param(FCommandLine::Get(),TEXT("AnzuHomeOnly"));
     const bool bStreetOnly=FParse::Param(FCommandLine::Get(),TEXT("AnzuStreetOnly"));
     const bool bHouseOnly=FParse::Param(FCommandLine::Get(),TEXT("AnzuHouseOnly"));
     for (int32 Id=0;Id<Meshes.Num();++Id)
@@ -78,6 +79,8 @@ int32 UAnzuBakeCommandlet::Main(const FString& Params)
             Label.StartsWith(TEXT("SM_Utility")) || Label.StartsWith(TEXT("SM_Parking"))) && !Transparent.Contains(Id);
         if ((bHouseOnly && !bVilla) || (bStreetOnly && !bStreet)) { continue; }
         const FString Name=bFacades ? Label : MeshName(Id);
+        if (bHomeOnly && Name!=TEXT("SM_Detail_0108") && Name!=TEXT("SM_Detail_0109") && Name!=TEXT("SM_Detail_0115") &&
+            Name!=TEXT("SM_Detail_0120") && Name!=TEXT("SM_Detail_0123")) { continue; }
         const FString Path=(bFacades ? TEXT("/Game/Anzu/Architecture/") : TEXT("/Game/Anzu/Geometry/"))+Name;
         UPackage* Pkg=CreatePackage(*Path);
         Pkg->FullyLoad();
@@ -146,6 +149,18 @@ int32 UAnzuBakeCommandlet::Main(const FString& Params)
                 }
             }
             FStaticMaterial& Surface=Asset->GetStaticMaterials().AddDefaulted_GetRef();
+            // Keep the solid frame shadows and window collision, but let
+            // directional light pass through the house's clear glass.
+            if (Name==TEXT("SM_Detail_0120") || Name==TEXT("SM_Detail_0109"))
+            {
+                FMeshSectionInfo Info(SlotIndex);
+                Info.bCastShadow=DefaultSlots[Id][SlotIndex]!=132;
+                Info.bAffectDistanceFieldLighting=Info.bCastShadow;
+                Info.bVisibleInRayTracing=Info.bCastShadow;
+                Info.bEnableCollision=bCollision;
+                Asset->GetSectionInfoMap().Set(0,SlotIndex,Info);
+                Asset->GetOriginalSectionInfoMap().Set(0,SlotIndex,Info);
+            }
             Surface.MaterialInterface=Interface;
             Surface.MaterialSlotName=Slot;
             Surface.ImportedMaterialSlotName=Slot;
@@ -247,7 +262,7 @@ int32 UAnzuBakeCommandlet::Main(const FString& Params)
         if (++Baked%20==0) { CollectGarbage(RF_NoFlags); }
     }
     UE_LOG(LogTemp,Display,TEXT("Anzu geometry saved: %d static meshes"),Baked);
-    return Baked>0?0:1;
+    return (bHomeOnly?Baked==5:Baked>0)?0:1;
 #else
     return 1;
 #endif

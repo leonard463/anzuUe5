@@ -5,8 +5,12 @@
 #include "AnzuRest.h"
 #include "AnzuRig.h"
 #include "AnzuHands.h"
+#include "Materials/MaterialInterface.h"
+#include "Engine/World.h"
 #include "AnzuCrane.h"
 #include "AnzuDistrict.h"
+#include "AnzuFountain.h"
+#include "AnzuHome.h"
 #include "Camera/CameraComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
@@ -15,6 +19,7 @@
 #include "ProceduralMeshComponent.h"
 #include "Dom/JsonObject.h"
 #include "Misc/FileHelper.h"
+#include "Misc/ScopeExit.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "UnrealClient.h"
@@ -63,6 +68,57 @@ bool AAnzuWalker::JumpFromInput()
     return true;
 }
 
+static EAnzuFloor AnzuContactFloor(const AActor& Walker,FVector P,bool bInterior,FVector* Contact=nullptr)
+{
+    EAnzuFloor Floor=bInterior?EAnzuFloor::Boards:EAnzuFloor::Paving;
+    FCollisionQueryParams Query(SCENE_QUERY_STAT(AnzuStepFloor),true,&Walker);
+    Query.bReturnFaceIndex=true;
+    FHitResult Hit;
+    // One short ray per contact. Adjacent triangles in the same street mesh
+    // carry different materials, so neither a volume nor the actor name suffices.
+    if (Walker.GetWorld()->LineTraceSingleByChannel(Hit,P+FVector(0,0,11),P-FVector(0,0,55),ECC_Visibility,Query))
+    {
+        if (Contact) *Contact=Hit.ImpactPoint;
+        if (const auto* Component=Hit.GetComponent())
+        {
+            int32 Section=INDEX_NONE;
+            const auto* Mat=Hit.FaceIndex==INDEX_NONE?nullptr:Component->GetMaterialFromCollisionFaceIndex(Hit.FaceIndex,Section);
+            const FString Name=Mat?Mat->GetName():FString();
+            if (Component->ComponentHasTag(TEXT("AnzuTurf")) || Name.StartsWith(TEXT("MI_Bluff_Moss")) ||
+                Name.StartsWith(TEXT("MI_Bluff_Bank")) || Name.StartsWith(TEXT("MI_Bluff_Understory")) ||
+                Name.StartsWith(TEXT("MI_Bluff_BluffGrass")) || Name.StartsWith(TEXT("MI_0103")) ||
+                Name.StartsWith(TEXT("MI_0104")) || Name.StartsWith(TEXT("MI_0175")))
+                Floor=EAnzuFloor::Grass;
+            else if (Component->ComponentHasTag(TEXT("AnzuTile")) || Name.StartsWith(TEXT("MI_0089")) || Name.StartsWith(TEXT("MI_0098")))
+                Floor=EAnzuFloor::Paving;
+            else if (Name.StartsWith(TEXT("MI_0142"))) Floor=EAnzuFloor::Boards;
+        }
+    }
+    return Floor;
+}
+
+void AAnzuWalker::SoundStep(float Speed)
+{
+    const int32 Side=Rig->HeelStrike();
+    if (Side==INDEX_NONE || !Media) return;
+    const FVector P=Rig->JointWorld(Side==0?7:11).GetLocation();
+    const bool bInterior=Indoors(P);
+    FVector Contact(P.X,P.Y,Feet().Z);
+    const EAnzuFloor Floor=AnzuContactFloor(*this,P,bInterior,&Contact);
+    float Depth=0.f;
+    if (!Climate.Crossing())
+    {
+        // Resolve at the supporting surface, not the ankle or the capsule centre.
+        if (Map && Map->Home) Depth=Map->Home->WaterDepthAt(Contact);
+        if (Depth<=0.f && Fountain) Depth=Fountain->WaterDepthAt(Contact);
+        // Mean sea levels in AnzuCoast and AnzuHorizon, converted to world cm.
+        const double Tide=(bSeaside?-1931.:-1050.)-Contact.Z;
+        if (!bInterior && Tide>0. && Tide<120.) Depth=float(Tide);
+    }
+    const float Wet=Climate.bOutside && !bInterior?FMath::Max(Climate.Rain,.56f*Climate.Ground):0.f;
+    Media->Footstep(Side,Speed,bUniform,bNoShoes,Floor,Wet,Depth);
+}
+
 void AAnzuWalker::PlayPose(float Dt,bool bLow)
 {
     auto* Motor=GetCharacterMovement();
@@ -70,6 +126,7 @@ void AAnzuWalker::PlayPose(float Dt,bool bLow)
     Rig->PrayerTime=Climate.Age;
     const FVector GaitVelocity=Climate.Crossing()?TimeGate.Direction*TimeGate.Speed:GetVelocity();
     Rig->Equipped=Climate.Crossing() || Rest->Working()?0:Menu->Equipment[bAnri?1:0];
+    Rig->Yielding=Map->IsGivingWay();
     Rig->Locomotion(bPhoto?FrozenSpeed:GaitVelocity,Heading,Motor->IsFalling() || (bPhoto && SaveMode==MOVE_Falling),Flip,bPhoto?0.f:Dt);
     Rig->LookAt(!Vending->Active() && bPhoto && !bScopeMode && bGaze,View->GetComponentLocation());
     Rig->React(Zone,Reaction);
@@ -100,12 +157,22 @@ void AAnzuWalker::PlayPose(float Dt,bool bLow)
     UpdateView();
     if (bRiding) Gait(bPhoto?0.f:Dt);
     Rig->Pose(Act,Dt,bUniform,bNoShoes,0,0.f,Vending->Active()?Vending.Get():nullptr);
+    if (Rig->HeelStrike()!=INDEX_NONE && !bPhoto && !Vending->Active() && !bRiding &&
+        (Act==TEXT("walk") || Act==TEXT("run")) && (Motor->IsMovingOnGround() || Climate.Crossing()))
+    {
+        SoundStep(GaitVelocity.Size2D());
+    }
 }
 
 void AAnzuWalker::Walk(APlayerController* PC,float Dt)
 {
-    auto Held=[&](FKey K){return PC->IsInputKeyDown(Menu->Key(K));};
-    auto Press=[&](FKey K){return PC->WasInputKeyJustPressed(Menu->Key(K));};
+    bool bSlideContact=false;
+    ON_SCOPE_EXIT
+    {
+        if (!bSlideContact) { Media->StopSlide(); }
+    };
+    auto Held=[&](FKey K){return Menu->Held(PC,K);};
+    auto Press=[&](FKey K){return Menu->Press(PC,K);};
     Rest->SetResident(bAnri);
     Menu->Position=Feet();
     Menu->bPhoto=bPhoto;
@@ -115,7 +182,7 @@ void AAnzuWalker::Walk(APlayerController* PC,float Dt)
     Menu->bAnri=bAnri;
     Menu->bCoast=bSeaside;
     Menu->Motion=Motion.IsNone() && Mood?FName(*FString::Printf(TEXT("mood%d"),Mood)):Motion;
-    Menu->bStanding=!Vending->Active() && !bRiding && !Rest->Active() && ClimbAge<0 && Slide<0;
+    Menu->bStanding=!InVehicle() && !Vending->Active() && !bRiding && !Rest->Active() && ClimbAge<0 && Slide<0;
     Menu->bCanMeditate=Menu->bStanding && !bPhoto && !bMachine && !bSwitchPending && !bVisiting &&
         Changing<0.f && Passing<0.f && !Climate.Crossing() && !Effects->bReady && Effects->Swing<0.f &&
         GetCharacterMovement()->IsMovingOnGround();
@@ -137,6 +204,7 @@ void AAnzuWalker::Walk(APlayerController* PC,float Dt)
         Gaslights[1]->SetIntensity(126.f+Beam*12400.f);
         Gaslights[1]->SetAttenuationRadius(1680.f);
     }
+    if (InVehicle()) { TickVehicle(PC,Dt); return; }
     if (bMachine)
     {
         if (Press(EKeys::F) || Press(EKeys::Escape)) { SetCrane(false); return; }
@@ -146,7 +214,8 @@ void AAnzuWalker::Walk(APlayerController* PC,float Dt)
         Lean.Y=FMath::Clamp(Lean.Y+DY*.0035,-.21,.224);
         const FVector Eye(-124+48*Lean.X*Lean.X,10.1+85*Lean.X,158+100*Lean.Y);
         View->SetRelativeLocationAndRotation(Eye,(FVector(0,4.5,90)-Eye).Rotation());
-        const FVector2D Stick(int32(Held(EKeys::D))-int32(Held(EKeys::A)),int32(Held(EKeys::W))-int32(Held(EKeys::S)));
+        FVector2D Stick(int32(Held(EKeys::D))-int32(Held(EKeys::A)),int32(Held(EKeys::W))-int32(Held(EKeys::S)));
+        if (Stick.IsNearlyZero()) { Stick=Menu->Pad.Move; }
         Cabinet->Drive(Stick,Press(EKeys::SpaceBar));
         Hands->Follow(Cabinet->StrikeTime);
         Rest->Tick(Dt,false,bUniform,bNoShoes,*Rig,Heading);
@@ -155,8 +224,8 @@ void AAnzuWalker::Walk(APlayerController* PC,float Dt)
     }
     if (bPoster)
     {
-        if (Press(EKeys::Escape)||Press(EKeys::Z)||Press(EKeys::RightMouseButton)) bPoster=false;
-        if (Press(EKeys::LeftMouseButton)) bCloseup=!bCloseup;
+        if (Press(EKeys::Escape)||Press(EKeys::Z)||Press(EKeys::RightMouseButton)||Press(EKeys::C)) bPoster=false;
+        if (Press(EKeys::LeftMouseButton) || Press(EKeys::SpaceBar)) bCloseup=!bCloseup;
         return;
     }
     if (bSwitchPending && TickCharacterSwitch(PC,Dt)) return;
@@ -192,7 +261,8 @@ void AAnzuWalker::Walk(APlayerController* PC,float Dt)
         UE_LOG(LogTemp,Display,TEXT("Anzu movement speed=%.1f cm/s, grounded=%d"),GetVelocity().Size2D(),int32(GetCharacterMovement()->IsMovingOnGround()));
     }
 #endif
-    if (Press(EKeys::F2)) TogglePhoto();
+    if (Input.IsNearlyZero()) { Input=Menu->Pad.Move; }
+    if (Press(EKeys::F2)) { TogglePhoto(); return; }
     if (Press(EKeys::J) && (bScopeMode || (!bPhoto && !bSeaside && Feet().Y> -900 && !Rest->Active() && !bRiding))) SwitchPhoto(!bScopeMode,true);
     if (!Input.IsNearlyZero() && ClimbAge<0 && !bPhoto) ClearPose();
     auto& FX=*Effects;
@@ -222,8 +292,7 @@ void AAnzuWalker::Walk(APlayerController* PC,float Dt)
         AnimateEffects(Dt);
         return;
     }
-    if (Press(EKeys::R)) { ClearPose(); OpenDistrict(bSeaside,false); return; }
-    if (Press(EKeys::Z) && !bSeaside && FVector::Dist2D(Feet(),FVector(1572,-2052,43))<370)
+    if ((Press(EKeys::Z) || (Menu->Pad.bUsing && Press(EKeys::E))) && !bSeaside && FVector::Dist2D(Feet(),FVector(1572,-2052,43))<370)
     {
         bPoster=true; bCloseup=false; GetCharacterMovement()->StopMovementImmediately(); return;
     }
@@ -280,7 +349,7 @@ void AAnzuWalker::Walk(APlayerController* PC,float Dt)
             SetLow(false);
             Interact();
             if (Vending->Active()) { Serve(); return; }
-            if (bMachine || Passing>=0 || ClimbAge>=0) return;
+            if (InVehicle() || bMachine || Passing>=0 || ClimbAge>=0) return;
         }
         if (!bRiding && bGround)
         {
@@ -316,6 +385,8 @@ void AAnzuWalker::Walk(APlayerController* PC,float Dt)
     }
     const bool bBrake=Held(EKeys::C);
     const FVector Wish=FRotator(0,Yaw,0).RotateVector(FVector(Input.Y,Input.X,0).GetSafeNormal());
+    const FVector GiveWay=(bGround && !bJump && !bRiding && Slide<0.f && !bBrake)
+        ? Map->DoorStep(Feet()) : FVector::ZeroVector;
     if (bRiding)
     {
         Yaw+=Input.X*Dt*91.f;
@@ -353,16 +424,33 @@ void AAnzuWalker::Walk(APlayerController* PC,float Dt)
         {
             Motor->MaxWalkSpeed=bBrake?94.f:bRun?581.f:178.f;
             if (Flip>=0) Motor->MaxWalkSpeed=FMath::Max(Motor->MaxWalkSpeed,float(Motor->Velocity.Size2D()));
-            if (!Wish.IsNearlyZero())
+            if (!GiveWay.IsNearlyZero())
+            {
+                // Walk out of the pull arc while keeping the door in view.
+                Motor->MaxWalkSpeed=GiveWay.Size2D();
+                AddMovementInput(GiveWay.GetSafeNormal2D());
+            }
+            else if (!Wish.IsNearlyZero())
             {
                 if (Flip<0 || Flip>.58f) Heading=FMath::FixedTurn(Heading,float(Wish.Rotation().Yaw+180),Dt*650.f);
-                AddMovementInput(Wish);
+                AddMovementInput(Wish,FMath::Min(1.,Input.Size()));
             }
         }
         if (FX.bReady || (FX.Swing>=0 && FX.Swing<.47f)) Heading=Yaw+180;
         SetLow((Slide>=0 || bBrake) && bGround && !bJump);
     }
     if (bJump) JumpFromInput();
+    if (Slide>=0.f && bGround && !bJump && !bRiding)
+    {
+        const FVector Contact=Feet()+FVector(0,0,16)+SlideAxis*18.;
+        const bool bInterior=Indoors(Contact);
+        const EAnzuFloor Floor=AnzuContactFloor(*this,Contact,bInterior);
+        const bool bExposed=Climate.bOutside && !bInterior;
+        const float Wet=bExposed?FMath::Max(Climate.Rain,.65f*Climate.Ground):0.f;
+        Media->UpdateSlide(FMath::Max(Slide-Dt,0.f),GetVelocity().Size2D(),bUniform,bNoShoes,
+                           Floor,bExposed?Climate.Clouds:0.f,Wet);
+        bSlideContact=true;
+    }
     if (Flip>=0 && (Flip+=Dt)>.78f) Flip=-1.f;
     PlayPose(Dt,bLowPosture);
     AnimateEffects(Dt);

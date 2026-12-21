@@ -1,4 +1,5 @@
 #include "AnzuQuarter.h"
+#include "AnzuDrive.h"
 #include "AnzuGraphics.h"
 #include "AnzuDistrict.h"
 #include "AnzuData.h"
@@ -204,6 +205,20 @@ namespace AnzuQuarter
             while (Index<Count && Set->GetStaticMesh()!=Map->ShapeAt(Models[Index])) ++Index;
             if (Index==Count)
             {
+                if (Set->GetStaticMesh()==Map->ShapeAt(153))
+                {
+                    FBox Left=Set->GetStaticMesh()->GetBoundingBox();
+                    FBox Right=Left;
+                    Left.Max.Y=-191.;
+                    Right.Min.Y=191.;
+                    for (int32 J=0;J<Set->GetInstanceCount();++J)
+                    {
+                        FTransform Frame;
+                        Set->GetInstanceTransform(J,Frame,true);
+                        Map->Fleet->CameraHedges.Add(Left.TransformBy(Frame));
+                        Map->Fleet->CameraHedges.Add(Right.TransformBy(Frame));
+                    }
+                }
                 if (Set->GetStaticMesh()==Map->ShapeAt(184))
                 {
                     for (int32 J=0;J<Set->GetInstanceCount();++J)
@@ -211,6 +226,7 @@ namespace AnzuQuarter
                         FTransform Frame;
                         Set->GetInstanceTransform(J,Frame,false);
                         Place(2511,Frame*Set->GetRelativeTransform());
+                        Map->Fleet->CameraHedges.Add(Set->GetStaticMesh()->GetBoundingBox().TransformBy(Frame*Set->GetComponentTransform()));
                     }
                 }
                 if (Set->GetStaticMesh()==Map->ShapeAt(132))
@@ -483,7 +499,9 @@ namespace AnzuQuarter
             const auto& F=Item->AsArray();
             Map->ParkSeats.Emplace(FRotator(0,F[3]->AsNumber(),0),FVector(F[0]->AsNumber(),F[1]->AsNumber(),F[2]->AsNumber())*100.);
         }
+        Map->Fleet=MakeShared<FAnzuDrive>();
         Elevations(Map);
+        Map->Fleet->Create(Map,Plan);
         Map->StreetPlan.Reset();
         UE_LOG(LogTemp,Display,TEXT("Yamate streets: %d placements, %d park seats"),Placed,Map->ParkSeats.Num());
     }

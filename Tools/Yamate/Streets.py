@@ -1,5 +1,6 @@
 from Grade import *
 from Houses import Facade
+from StreetMirrors import align_mirrors
 from random import Random
 
 def hardware(k):
@@ -132,6 +133,8 @@ def crossing(t,road,point,length=3.14,signals=False):
         t.tactile.append(parcel(q,yaw,2.056,.424))
         if signals:
             h=move(move(p,x,sign*(length*.5+.493)),y,sign*(r+.659))
+            if road=='Motomachi' and sign==1:
+                h=(-13.89,-285.74,0.)
             pos=at(h,level(*h[:2]))
             t.kit.put(179 if road=='HonDori' else 180,pos,yaw+(180 if sign==1 else 0),range_m=250)
             t.kit.block(move(pos,Z,1.72),(.128,.128,3.48))
@@ -158,6 +161,7 @@ def streets(t):
     built=joined([a for key,a in t.land])
     sh.prepare(built)
     wires={}
+    stations=[]
     for key,(l,r,w,major) in t.roads.items():
         links=joined([other.buffer(span+1.473) for j,(other,span,*_) in t.roads.items() if j!=key])
         avoid=joined([links,junctions])
@@ -178,7 +182,8 @@ def streets(t):
                     if key in ('Elm','Tennis','Omaru','Academy','Azuma','Minami','Garden'):
                         school_mark(t,move(p,f,-sign*.665),face_angle(f)+180*(sign<0))
                 m=move(p,n,-sign*(r+.655))
-                if t.asphalt.distance(Point(m[:2]))>.411 and not gates.intersects(Point(m[:2])):k.put(181,at(m,level(*m[:2])),face_angle(f)+97,range_m=113)
+                if t.asphalt.distance(Point(m[:2]))>.411 and not gates.intersects(Point(m[:2])):
+                    stations.append((key,end,gap,m))
         prev=None
         sign=-1 if key in ('HonDori','Azuma','Garden','Bluff','Hiyori') else 1
         if key=='HonDori':sign=-1
@@ -234,4 +239,5 @@ def streets(t):
                         for j in range(3):
                             q=move(y,a,(j-1)*.277)
                             t.plant(2512,at(q,level(*q[:2])-.056),rng.uniform(.51,.859),j*123,48)
+    align_mirrors(t,stations,built,gates)
     for m in wires.values():k.put(m,range_m=202,shadow=False)

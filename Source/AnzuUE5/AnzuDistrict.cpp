@@ -1,4 +1,6 @@
 #include "AnzuDistrict.h"
+#include "AnzuHome.h"
+#include "AnzuDrive.h"
 #include "AnzuGraphics.h"
 #include "ProceduralMeshComponent.h"
 #include "AnzuData.h"
@@ -8,6 +10,7 @@
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -62,6 +65,8 @@ void AAnzuDistrict::Assemble(bool bCape,USceneComponent* Mount,const TSharedPtr<
     TSet<int32> Retired;
     if (!bCape)
     {
+        Home=MakeShared<FAnzuHome>();
+        Home->Prepare(*this);
         if (!StreetPlan) StreetPlan=Read(TEXT("Yamate.json"));
         for (const auto& Id:StreetPlan->GetArrayField(TEXT("retire"))) { Retired.Add(int32(Id->AsNumber())); }
     }
@@ -196,6 +201,7 @@ void AAnzuDistrict::Assemble(bool bCape,USceneComponent* Mount,const TSharedPtr<
                 Visual->SetCastShadow(!bGround && Mat!=62 && Mat!=229 && N->GetBoolField(TEXT("shadow")));
                 if (HasNewJoinery(Id))
                 {
+                    if (Home) { Home->Shade(*this,*Visual,Id); }
                     // Both blue leaves share a mesh. Only the dining-room face is wood.
                     if (Id==127 && Doors.IsValidIndex(Branch.Door) && Doors[Branch.Door].Label==TEXT("Pantry"))
                     {
@@ -290,6 +296,10 @@ void AAnzuDistrict::Assemble(bool bCape,USceneComponent* Mount,const TSharedPtr<
                 if (Axis!=1) { Local.SetRotation(FQuat::FindBetweenNormals(FVector::UpVector,Axis==0?FVector::RightVector:FVector::ForwardVector)); }
                 Primitive=Capsule;
             }
+            // The walled lawn has separate collision boxes and no face materials.
+            if ((I>=627 && I<=629) || I==682 || I==683)
+                Primitive->ComponentTags.Add(TEXT("AnzuTurf"));
+            if (I==244) Primitive->ComponentTags.Add(TEXT("AnzuTile"));
             Primitive->SetCollisionProfileName(TEXT("BlockAll"));
             Primitive->SetCollisionResponseToChannel(ECC_GameTraceChannel1,ECR_Ignore);
             Attach(Primitive,Branch.Anchor,Local*Branch.Relative);
@@ -308,6 +318,40 @@ void AAnzuDistrict::Assemble(bool bCape,USceneComponent* Mount,const TSharedPtr<
 }
 
 #if !UE_BUILD_SHIPPING
+// Use actual hinges and player collision for the editor pull-side check.
+bool AAnzuDistrict::ReviewPullSide(float Dt)
+{
+    static int32 Case=0;
+    static float Age=0.f;
+    static FVector Origin;
+    static bool bStarted=false;
+    APawn* Player=UGameplayStatics::GetPlayerPawn(this,0);
+    while (Doors.IsValidIndex(Case) && (!Doors[Case].Inward || Doors[Case].Leaves.IsEmpty())) ++Case;
+    if (!Doors.IsValidIndex(Case) || !Player) return true;
+    auto& D=Doors[Case];
+    auto FeetAt=[Player](){return Player->GetActorLocation()-FVector(0,0,73.5);};
+    if (!Age)
+    {
+        Origin=D.Frame.GetLocation()-D.Frame.GetRotation().GetForwardVector()*(D.Inward*45.);
+        Player->SetActorLocation(Origin+FVector(0,0,77.),false,nullptr,ETeleportType::TeleportPhysics);
+        bStarted=false;
+    }
+    Age+=FMath::Min(.08f,Dt);
+    if (!bStarted && Age>.21f)
+    {
+        bStarted=true;
+        const bool bFound=ToggleDoor(FeetAt());
+        UE_LOG(LogTemp,Display,TEXT("Pull %s selected=%d planned=%d"),*D.Label,bFound && D.bOpened,YieldDoor==Case);
+    }
+    if (Age>=2.15f)
+    {
+        UE_LOG(LogTemp,Display,TEXT("Pull %s phase=%.3f distance=%.1f"),*D.Label,D.Angle,FVector::Dist2D(FeetAt(),Origin));
+        ++Case;
+        Age=0.f;
+    }
+    return false;
+}
+
 int32 AAnzuDistrict::ReviewDoors(bool bOpen)
 {
     int32 Passed=0;
@@ -339,6 +383,8 @@ void AAnzuDistrict::SetTowerOpen(bool bOpen)
     FDistrictDoor& Door=Doors[TowerIndex];
     Door.Sign=1.;
     Door.bOpened=bOpen;
+    Door.bRecovering=false;
+    Door.Obstructed=0.;
     SetActorTickEnabled(true);
 }
 
@@ -381,11 +427,115 @@ FString AAnzuDistrict::DoorHint(FVector Feet) const
     return FString(D.bOpened?TEXT("关闭"):TEXT("打开"))+Labels.FindRef(D.Label);
 }
 
+FTransform AAnzuDistrict::DoorPose(const FDistrictDoor& Door,const FDoorLeaf& Leaf,double Phase) const
+{
+    const double Limit=Doors.IsValidIndex(TowerIndex) && &Door==&Doors[TowerIndex]?87.66:90.;
+    const double Swing=FMath::DegreesToRadians(Limit*Phase*Phase*(3.-2.*Phase)*Door.Sign);
+    FTransform Result=Leaf.Closed;
+    const FQuat Q=Leaf.Closed.GetRotation()*FQuat(FVector::UpVector,Leaf.Reach<0.?-Swing:Swing);
+    // The hinge pin sits on the swing side of the stop.
+    const double Pin=Door.Label==TEXT("Door")?0.:6.8*Door.Sign;
+    Result.AddToTranslation((Q.GetForwardVector()-Leaf.Closed.GetRotation().GetForwardVector())*Pin);
+    Result.SetRotation(Q);
+    return Result;
+}
+
+double AAnzuDistrict::DoorGap(const FDoorLeaf& Leaf,const FTransform& Pose,FVector Body)
+{
+    const FVector Offset=Body-Pose.GetLocation();
+    const FVector Axis=Pose.GetRotation().GetRightVector();
+    return (Offset-Axis*FMath::Clamp(Offset.Dot(Axis),FMath::Min(0.,Leaf.Reach),FMath::Max(0.,Leaf.Reach))).Size2D();
+}
+
+void AAnzuDistrict::PlanDoorStep(int32 Index,FVector Feet)
+{
+    YieldDoor=INDEX_NONE;
+    const auto& Door=Doors[Index];
+    const APawn* Walker=UGameplayStatics::GetPlayerPawn(this,0);
+    if (!Walker || !Door.bOpened || Door.Leaves.IsEmpty() || FVector::Dist2D(Walker->GetActorLocation(),Feet)>45.) return;
+
+    // Test the whole swept sector, including the signed leaves of double doors.
+    // A player on the push side or clear of the latch does not need to step.
+    struct FSample {const FDoorLeaf* Leaf; FTransform Frame;};
+    TArray<FSample,TInlineAllocator<50>> Arc;
+    bool bThreat=false;
+    for (const auto& Leaf:Door.Leaves)
+    {
+        const double Initial=DoorGap(Leaf,DoorPose(Door,Leaf,Door.Angle),Feet);
+        for (int32 K=0;K<=24;++K)
+        {
+            const FTransform Frame=DoorPose(Door,Leaf,FMath::Lerp(Door.Angle,1.,K/24.));
+            Arc.Add(FSample{&Leaf,Frame});
+            const double Gap=DoorGap(Leaf,Frame,Feet);
+            bThreat|=Gap<36. && Gap<Initial-.1;
+        }
+    }
+    if (!bThreat) return;
+    const FVector Normal=Door.Frame.GetRotation().GetForwardVector().GetSafeNormal2D();
+    const FVector Away=Normal*((Feet-Door.Frame.GetLocation()).Dot(Normal)<0.?-1.:1.);
+    FCollisionQueryParams Q(SCENE_QUERY_STAT(AnzuDoorStep),false,Walker);
+    const FCollisionShape Capsule=FCollisionShape::MakeCapsule(20.5f,64.f);
+    double Best=1.e6;
+    for (int32 J=0;J<13;++J)
+    {
+        const double Angle=((J+1)/2)*(J%2?-15.:15.);
+        const FVector Axis=Away.RotateAngleAxis(Angle,FVector::UpVector);
+        for (int32 D=12;D<=174;D+=6)
+        {
+            const double Cost=D+.095*FMath::Abs(Angle);
+            if (Cost>=Best) break;
+            const FVector Candidate=Feet+Axis*D;
+            bool bClear=true;
+            for (const auto& S:Arc)
+                if (DoorGap(*S.Leaf,S.Frame,Candidate)<40.) { bClear=false; break; }
+            if (!bClear) continue;
+            // Check the route and the landing, not just the endpoint: no
+            // movement through furniture or into a stairwell or drop.
+            FVector Last=Feet;
+            const int32 Pieces=FMath::CeilToInt(D/22.);
+            for (int32 K=1;K<=Pieces;++K)
+            {
+                FVector P=Feet+Axis*(double(D)*K/Pieces);
+                P.Z=Last.Z;
+                FHitResult Ground;
+                if (!GetWorld()->LineTraceSingleByChannel(Ground,P+FVector(0,0,20.),P-FVector(0,0,25.),ECC_Visibility,Q)
+                    || Ground.ImpactNormal.Z<.72 || FMath::Abs(Ground.ImpactPoint.Z-Feet.Z)>28.) { bClear=false; break; }
+                P.Z=Ground.ImpactPoint.Z+2.;
+                const FVector Lift(0,0,75.);
+                if (GetWorld()->SweepTestByChannel(Last+Lift,P+Lift,FQuat::Identity,ECC_Pawn,Capsule,Q))
+                    { bClear=false; break; }
+                Last=P;
+            }
+            if (!bClear) break;
+            YieldGoal=Candidate;
+            YieldDoor=Index;
+            YieldRemaining=.52f+float(D)/146.f;
+            Best=Cost;
+            break;
+        }
+    }
+}
+
+FVector AAnzuDistrict::DoorStep(FVector Feet)
+{
+    if (!Doors.IsValidIndex(YieldDoor)) return FVector::ZeroVector;
+    const auto& Door=Doors[YieldDoor];
+    const FVector Delta=YieldGoal-Feet;
+    const double Distance=Delta.Size2D();
+    if (!Door.bOpened || Door.Angle>=1. || YieldRemaining<=0.f || Distance<2.5 ||
+        Distance>188. || FMath::Abs(Delta.Z)>40.)
+    {
+        YieldDoor=INDEX_NONE;
+        return FVector::ZeroVector;
+    }
+    return Delta.GetSafeNormal2D()*FMath::Clamp(Distance*8.,39.,169.);
+}
+
 bool AAnzuDistrict::ToggleDoor(FVector Feet)
 {
     const int32 Found=NearbyDoor(Feet);
     if (Found==INDEX_NONE) { return false; }
-    if (Found==TowerIndex) { SetTowerOpen(!TowerOpen()); return true; }
+    if (Found==TowerIndex) { SetTowerOpen(!TowerOpen()); PlanDoorStep(Found,Feet); return true; }
     auto* Nearest=&Doors[Found];
     if (!Nearest->bOpened && Nearest->Angle==0.)
     {
@@ -393,6 +543,9 @@ bool AAnzuDistrict::ToggleDoor(FVector Feet)
         Nearest->Sign=Nearest->Inward!=0?Nearest->Inward:(Side>0?1.:-1.);
     }
     Nearest->bOpened=!Nearest->bOpened;
+    Nearest->bRecovering=false;
+    Nearest->Obstructed=0.;
+    PlanDoorStep(Found,Feet);
     SetActorTickEnabled(true);
     return true;
 }
@@ -468,6 +621,7 @@ void AAnzuDistrict::SetRenderingBudget(int32 Scenery,int32 Reflections)
     }
     if (SceneQuality==Scenery) return;
     SceneQuality=Scenery;
+    if (Fleet) { Fleet->Budget(Scenery); }
     for (const auto& Group:SceneryGroups) UpdateScenery(Group);
 }
 
@@ -576,50 +730,52 @@ void AAnzuDistrict::Tick(float Seconds)
     }
     const auto* Player=UGameplayStatics::GetPlayerPawn(this,0);
     if (!Player) { return; }
+    if (YieldDoor!=INDEX_NONE && ((YieldRemaining-=Seconds)<=0.f || !Doors[YieldDoor].bOpened || Doors[YieldDoor].Angle>=1.))
+        YieldDoor=INDEX_NONE;
     bool bMoving=false;
     for (auto& Door:Doors)
     {
         if (Door.Angle==(Door.bOpened?1.:0.)) { continue; }
-        const double Limit=TowerIndex!=INDEX_NONE && &Door==&Doors[TowerIndex]?87.66:90.;
-        const double Next=FMath::FInterpConstantTo(Door.Angle,Door.bOpened?1.:0.,double(Seconds),1.96);
-        const double Swing=FMath::DegreesToRadians(Limit*Next*Next*(3.-2.*Next)*Door.Sign);
-        auto SwingPose=[Swing,&Door](const FDoorLeaf& Leaf)
-        {
-            FTransform Result=Leaf.Closed;
-            const FQuat Q=Leaf.Closed.GetRotation()*FQuat(FVector::UpVector,Leaf.Reach<0.?-Swing:Swing);
-            // Offset a butt hinge to the swing side of the stop. Keeping the pin
-            // at the centre of the slab buries the near edge in its architrave.
-            const double Pin=Door.Label==TEXT("Door")?0.:6.8*Door.Sign;
-            Result.AddToTranslation((Q.GetForwardVector()-Leaf.Closed.GetRotation().GetForwardVector())*Pin);
-            Result.SetRotation(Q);
-            return Result;
-        };
-        // Keep collision on the moving leaf. Never finish a swing inside the player.
+        const double Goal=Door.bOpened?1.:0.;
+        const bool bYielding=Doors.IsValidIndex(YieldDoor) && &Door==&Doors[YieldDoor];
+        const double Next=FMath::FInterpConstantTo(Door.Angle,Goal,double(Seconds),bYielding?1.38:1.84);
         const FVector Body=Player->GetActorLocation();
-        bool Blocked=false;
-        for (const auto& Leaf:Door.Leaves)
+        const int32 Steps=FMath::Max(1,FMath::CeilToInt(FMath::Abs(Next-Door.Angle)*32.));
+        const double Begin=Door.Angle;
+        for (int32 Step=1;Step<=Steps;++Step)
         {
-            FVector Delta=Body-Leaf.Pivot->GetComponentLocation();
-            if (Delta.Z< -60. || Delta.Z>287.) continue;
-            Delta.Z=0;
-            auto Gap=[&](const FTransform& Pose)
+            const double Test=Step==Steps?Next:FMath::Lerp(Begin,Next,double(Step)/Steps);
+            bool bBlocked=false;
+            for (const auto& Leaf:Door.Leaves)
             {
-                const FVector Offset=Body-Pose.GetLocation();
-                const FVector Axis=Pose.GetRotation().GetRightVector();
-                return (Offset-Axis*FMath::Clamp(Offset.Dot(Axis),FMath::Min(0.,Leaf.Reach),FMath::Max(0.,Leaf.Reach))).Size2D();
-            };
-            const double NextGap=Gap(SwingPose(Leaf));
-            if (NextGap<29. && NextGap<Gap(Leaf.Pivot->GetRelativeTransform())-.00001) { Blocked=true; break; }
+                const double Z=Body.Z-Leaf.Pivot->GetComponentLocation().Z;
+                if (Z< -60. || Z>287.) continue;
+                const double Distance=DoorGap(Leaf,DoorPose(Door,Leaf,Test),Body);
+                if (Distance<31.5 && Distance<DoorGap(Leaf,DoorPose(Door,Leaf,Door.Angle),Body)-.00001)
+                    { bBlocked=true; break; }
+            }
+            if (bBlocked) break;
+            Door.Angle=Test;
         }
-        if (Blocked)
+        if (Door.Angle!=Begin)
         {
-            if (!Door.bOpened) Door.bOpened=true;
-            bMoving=true;
-            continue;
+            Door.Obstructed=0.;
+            for (const auto& Leaf:Door.Leaves) Leaf.Pivot->SetRelativeTransform(DoorPose(Door,Leaf,Door.Angle));
         }
-        Door.Angle=Next;
-        for (const auto& Leaf:Door.Leaves) Leaf.Pivot->SetRelativeTransform(SwingPose(Leaf));
-        bMoving|=Next!=(Door.bOpened?1.:0.);
+        else
+        {
+            Door.Obstructed+=Seconds;
+            // If there is no safe foothold, ease back to the starting stop.
+            // Never reverse the hinge or disable collision to force a pass.
+            if (!Door.bRecovering && !bYielding && Door.Obstructed>(Door.bOpened?.86:.23))
+            {
+                Door.bRecovering=true;
+                Door.bOpened=!Door.bOpened;
+                Door.Obstructed=0.;
+            }
+        }
+        if (bYielding && Door.Angle>=1.) YieldDoor=INDEX_NONE;
+        bMoving|=Door.Angle!=(Door.bOpened?1.:0.);
     }
     SetActorTickEnabled(bMoving || !Wheel.IsEmpty());
 }

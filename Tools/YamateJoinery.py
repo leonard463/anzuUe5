@@ -296,6 +296,8 @@ def shelves():
     checked_export(104,lambda m,x,z,h:(x> -3.80)&(z>8.49)&(h<3.12))
     start()
     cabinet(Wall(-Y,-6.095),-1.012,5.734,4,.146,6)
+    # Mitred return where the upstairs dado stops at the stair opening.
+    box(6.074,6.624,2.78,.034,.10,.086,WAL,.004)
     checked_export(115,lambda m,x,z,h:(z>5.471)&(z<6.232)&(x<1.28)&(x> -4.952)&(h<2.692),revise=library_trim)
 
 
@@ -561,7 +563,9 @@ def dining_wall():
     # Fill only the 6.72 m opening to the left when facing the west mirror.
     # Both rooms still have individual access on the hall side.
     f=Wall(-Y,-6.2)
-    f.across(2.50,9.12,1.405,0,.194,2.81,128)
+    # Seat the infill behind both jambs. The old ends left two 5 cm
+    # slots between the dining panel and the salon, above the walnut cap.
+    f.across(2.443,9.177,1.409,0,.194,2.818,128)
     for s in (-1,1):
         f=Wall(-Y*s,-6.2*s)
         mid=s*5.81
@@ -578,7 +582,7 @@ def dining_wall():
             edged(f,x,1.913,.136,.235,.394,.069,WAL,.04)
             pipe(f(x,1.809,.154),f(x,1.809,.327),.02,BRASS,16)
             turned(f(x,1.809,.327),Z,[(0,.041),(.029,.067),(.045,.036),(.15,.021),(.163,.081)],BRASS)
-            turned(f(x,1.972,.327),Z,[(0,.142),(.167,.082),(.184,.074)],IVORY)
+            turned(f(x,1.972,.327),Z,[(0,.142),(.167,.082),(.184,.074)],125)
             for y,r in ((1.974,.142),(2.156,.074)): torus(f(x,y,.327),Z,r,.004,BRASS)
     # Raised exterior gutter edges, clips, rainheads and downpipes.
     for s in (-1,1):
@@ -595,6 +599,17 @@ def dining_wall():
                 torus(f(x,h,.231),Z,.05,.008,STEEL)
             pipe(f(x,7.656,.231),f(x,7.856,.297),.049,CAST,16)
             pipe(f(x,.18,.231),f(x,.062,.386),.049,CAST,16)
+    # Three internal partitions used to finish in the middle of a pane.
+    # Carry each wall into the nearest sash stile with a full-depth box
+    # mullion. Returns cover the wall ends on both sides of the glazing.
+    for left,right,depth,storey in ((-1.989,-1.676,14.,0.),(-9.877,-9.677,0.,0.),(5.882,6.123,0.,4.32)):
+        center=(left+right)*.5
+        width=right-left
+        box(center,depth,storey+1.83,width,.248,1.954,121,.004)
+        for sign in (-1,1):
+            box(center,depth+sign*.127,storey+1.83,width+.014,.02,1.948,121,.003)
+            for edge in (left,right):
+                box(edge,depth+sign*.139,storey+1.83,.025,.016,1.94,120,.003)
     wash_walls()
     dressing_room()
     checked_export(120,revise=lambda raw,parts: rear_reveals(*strip_old_wash_walls(raw,parts),True))
@@ -821,15 +836,31 @@ def kitchen():
         z=4.887-j*1.104
         for s in (-1,1):
             x=-z+s*.267
-            for h,height,d in ((.438,.791,.019),(2.315,.887,-.259)):
+            for h,height,d in ((.438,.791,.019),):
                 edged(f,x,h,d,.511,height,.036,IVORY,.013)
                 edged(f,x,h,d+.021,.446,height-.083,.016,73,.016)
                 v=h+(.275 if h<1 else -.313)
                 pipe(f(x-.112,v,d+.072),f(x+.112,v,d+.072),.009,STEEL,12)
                 for t in (-.094,.094):
                     pipe(f(x+t,v,d+.024),f(x+t,v,d+.072),.012,CHROME)
-        f.across(-z-.542,-z+.542,1.846,-.535,.493,.019,CAST)
-        f.across(-z-.476,-z+.476,1.833,-.532,.042,.013,IVORY)
+    # A vented hood in the pier between the two west kitchen windows.
+    # Worktop height, burners, gas controls and cooking targets stay fixed.
+    mid=2.937
+    for z in (1.69,4.18):
+        box(-14.854,z,.956,.152,1.559,.043,120,.009)
+        box(-14.841,z,.992,.038,1.537,.04,IVORY,.006)
+    box(-14.864,mid,1.461,.059,.808,1.042,STEEL,.009)
+    for s in (-1,1):
+        box(-14.827,mid+s*.389,1.466,.032,.021,1.039,CHROME,.005)
+    box(-14.682,mid,3.066,.429,.434,2.094,IVORY,.019)
+    box(-14.506,mid,1.978,.763,.846,.127,IVORY,.019)
+    box(-14.509,mid,1.918,.761,.845,.024,STEEL,.006)
+    box(-14.55,mid,1.903,.518,.678,.018,CAST,.003)
+    for k in range(15):
+        box(-14.776+k*.032,mid,1.891,.012,.646,.013,STEEL,.003)
+    for k in range(4):
+        box(-14.119,mid+.151+k*.041,1.982,.018,.028,.026,CAST,.004)
+    box(-14.231,mid,1.898,.054,.563,.021,81,.006)
     f=Wall(X,11.017)
     for h in np.arange(.125,.285,.019).tolist():
         f.across(5.626,6.59,h,.005,.011,.012,CAST)
@@ -946,15 +977,13 @@ def fittings():
         pipe(Vec((-.22,z,.39)),Vec((.223,z,.39)),.021,OAK)
     checked_export(129)
     start()
-    # The bath remains opaque. Replace the oversized low-poly foam balls with
-    # a discontinuous meniscus of thin bubbles close to the porcelain.
-    def arc(t): return math.copysign(abs(t)**.711,t)
-    for i in range(176):
-        a=rng.uniform(0,2*pi)
-        r=.953+rng.uniform(-.029,.031)
-        p=Vec((-9.917+.64*r*arc(cos(a)),10.951+1.139*r*arc(sin(a)),.74))
-        radius=rng.uniform(.005,.025)
-        turned(p,Z,[(-.004,radius),(.001,radius*.94),(.369*radius,radius*.72),(.518*radius,radius*.21)],144,10)
+    # Keep the porcelain well open down to its 167 mm floor. The district
+    # simulates the liquid and foam independently of the collision mesh.
+    drain=Vec((-9.917,11.699,.167))
+    turned(drain,Z,[(0,.057),(.002,.057),(.004,.05),(.0045,.041)],CHROME,36)
+    turned(drain,Z,[(.004,.040),(.005,.040)],CAST,36)
+    turned(drain,Z,[(.005,.035),(.008,.035),(.010,.031)],STEEL,36)
+    torus(drain+Z*.004,Z,.048,.0017,STEEL,36)
     for k in (-1,1):
         v=Vec((-9.917+.184*k,12.151,.793))
         turned(v,Z,[(0,.064),(.013,.065),(.023,.055),(.103,.054)],CHROME,24)
@@ -962,7 +991,7 @@ def fittings():
             w=X*cos(a)+Y*sin(a)
             pipe(v+Z*.128,v+Z*.128+w*.079,.012,STEEL,12)
         turned(v+Z*.112,Z,[(0,.027),(.027,.027),(.032,.022)],BLUE if k==1 else RED,20)
-    checked_export(123,lambda m,x,z,h:(h>0)&(m==144))
+    checked_export(123,lambda m,x,z,h:(h>0)&(m in (138,144)))
 
 
 bedrooms()

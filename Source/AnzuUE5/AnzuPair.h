@@ -3,7 +3,7 @@
 
 namespace AnzuPair
 {
-    enum EShot : int32 { Solo, Hug, Ride, Heart, Wave, Jacks, Waiting };
+    enum EShot : int32 { Solo, Hug, Ride, Heart, Wave, Jacks, Sanwei, Waiting };
     struct FShot
     {
         const TCHAR* Command;
@@ -19,6 +19,8 @@ namespace AnzuPair
         {TEXT("pairRide"),TEXT("骑肩指远方"),0,85,278},
         {TEXT("pairHeart"),TEXT("并肩坐比心"),20.5f,45,160},
         {TEXT("pairWave"),TEXT("俯身招手"),-25.f,81,256},
-        {TEXT("pairJacks"),TEXT("同步开合跳"),72.f,91,304}
+        {TEXT("pairJacks"),TEXT("同步开合跳"),72.f,91,304},
+        {TEXT("pairSanwei"),TEXT("双人捂鼻散味舞"),39.f,77.f,244.f}
     };
+    static_assert(UE_ARRAY_COUNT(Shots)==Waiting);
 }

@@ -29,6 +29,7 @@ class UProceduralMeshComponent;
 class UDirectionalLightComponent;
 class USkyLightComponent;
 class UPointLightComponent;
+class USpotLightComponent;
 class URectLightComponent;
 class UMaterialParameterCollection;
 class UMaterialInstanceDynamic;
@@ -55,6 +56,12 @@ public:
 
 private:
     friend class AAnzuHUD;
+    friend struct FAnzuDrive;
+    bool InVehicle() const;
+    void TickVehicle(APlayerController* PC,float Dt);
+#if !UE_BUILD_SHIPPING
+    void DriveReview(int32 Step);
+#endif
     void InitJourney();
     void StartLoading(EAnzuEntry Destination,TSharedPtr<FJsonObject> Data={});
     void PumpLoading();
@@ -74,6 +81,7 @@ private:
     void ClearPair();
     void TickPair(APlayerController* PC,FVector2D Input,bool bRun,float Dt);
     FVector PairFocus() const;
+    FTransform GuestHead() const;
     TSharedPtr<FAnzuPair> Pair;
     UPROPERTY() TObjectPtr<UProceduralMeshComponent> Guest;
     void Fly(APlayerController* PC,FVector2D Stick,bool bRun,float Dt);
@@ -81,6 +89,7 @@ private:
     void Visit(APlayerController* PC,float Dt);
     void Walk(APlayerController* PC,float Dt);
     void PlayPose(float Dt,bool bLow);
+    void SoundStep(float Speed);
     bool JumpFromInput();
     int32 AirSteps=0;
     void SetLow(bool bOn);
@@ -106,6 +115,7 @@ private:
     void StoryReview(int32 Step);
     void StoryReviewStep(int32 Step);
     UPROPERTY() TObjectPtr<UPointLightComponent> Fill;
+    UPROPERTY() TObjectPtr<USpotLightComponent> StreetFill;
     TSharedPtr<FAnzuVending> Vending;
     void VendingReview(int32 Step);
     TSharedPtr<FAnzuRest> Rest;

@@ -18,6 +18,13 @@ namespace AnzuEnvironment
         bool bCharacter=false;
     };
     static const FCamera Cameras[]={
+        // Looking from the two hall approaches and from the driver's eye.
+        {TEXT("DiningCrown"),{-6832,-32004,-499},{-7350,-32004,-457},82},
+        {TEXT("ParlorCrown"),{-6950,-31124,-503},{-7410,-31124,-452},71},
+        {TEXT("Lawn"),{-5425,-30635,-514},{-6100,-29775,-646},85},
+        {TEXT("ParkMirror"),{-1686,-6763,61},{-2461,-5551,230},21},
+        {TEXT("PostMirror"),{-1887,-28177,-629},{-2156,-29413,-482},20},
+        {TEXT("CarMirror"),{2182,-6681,62},{2483,-5585,229},21},
         // House perspectives corresponding to the seven interior background views.
         {TEXT("Bureau"),{-7997.03,-31912.03,-90},{-7614.67,-32352.08,-71},87,0},
         {TEXT("Sisters"),{-7260.75,-32408.64,-88},{-6733.45,-31993.68,-60},85,0},
@@ -185,6 +192,14 @@ namespace AnzuEnvironment
                 return;
             }
         }
+#if WITH_EDITOR
+        if (Tick==Warm-8 && FParse::Param(FCommandLine::Get(),TEXT("AnzuProfilePasses")))
+        {
+            UE_LOG(LogTemp,Display,TEXT("Anzu GPU passes %s"),C.Name);
+            GEngine->Exec(View->GetWorld(),TEXT("r.ProfileGPU.ThresholdPercent 0.55"));
+            GEngine->Exec(View->GetWorld(),TEXT("profilegpu"));
+        }
+#endif
         const int32 End=Warm+Count;
         uint64 Cycles=0;
         while (GPU.PopFrameCycles(Cycles)!=FRHIGPUFrameTimeHistory::EResult::Empty)
