@@ -1,0 +1,9 @@
+国土地理院の最適化ベクトルタイル及び標高タイルを加工して、建物寸法の統計と山手周辺の地形を作成しました。街区の配置・縮尺はゲーム用に変更しています。
+
+国土地理院「最適化ベクトルタイル」
+https://github.com/gsi-cyberjapan/optimal_bvmap
+https://cyberjapandata.gsi.go.jp/xyz/optimal_bvmap-v1/16/58189/25861.pbf
+
+国土地理院「標高タイル」
+https://maps.gsi.go.jp/development/demtile.html
+https://cyberjapandata.gsi.go.jp/xyz/dem_png/13/7273/3232.png

@@ -1,0 +1,584 @@
+#include "AnzuGameMode.h"
+#include "AnzuDistrict.h"
+#include "AnzuEffects.h"
+#include "AnzuMenu.h"
+#include "AnzuRest.h"
+#include "AnzuRig.h"
+#include "Camera/CameraComponent.h"
+#include "Components/SceneComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Dom/JsonObject.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/SpringArmComponent.h"
+#include "GameFramework/WorldSettings.h"
+#include "Engine/World.h"
+#include "Misc/Paths.h"
+#include "ProceduralMeshComponent.h"
+#include "UnrealClient.h"
+
+void AAnzuWalker::StoryReview(int32 Step)
+{
+#if !UE_BUILD_SHIPPING
+    static double Elapsed=0.;
+    static int32 Frame=0;
+    const int32 Start=FParse::Param(FCommandLine::Get(),TEXT("AnzuControls"))?2610:0;
+    if (!Step) { Elapsed=0.; Frame=0; }
+    else Elapsed+=GetWorld()->GetDeltaSeconds();
+    if (Elapsed*30.<Frame) return;
+    Step=Frame++;
+    StoryReviewStep(Start+Step);
+    while (Frame<=Elapsed*30. && Frame+Start<=2940) StoryReviewStep(Start+Frame++);
+#endif
+}
+
+void AAnzuWalker::StoryReviewStep(int32 Step)
+{
+#if !UE_BUILD_SHIPPING
+    static int32 Passed=0,Failed=0;
+    auto Verify = [Step](const TCHAR* Name, bool bOK)
+    {
+        if (bOK)
+        {
+            ++Passed;
+            UE_LOG(LogTemp, Display, TEXT("Anzu story PASS %s frame=%d"), Name, Step);
+        }
+        else
+        {
+            ++Failed;
+            UE_LOG(LogTemp, Warning, TEXT("Anzu story FAIL %s frame=%d"), Name, Step);
+        }
+    };
+    auto Capture = [&](const TCHAR* Name)
+    {
+        const FString File = FPaths::ProjectSavedDir() / TEXT("Review") / (FString(Name) + TEXT(".png"));
+        UE_LOG(LogTemp, Display, TEXT("Anzu review %s frame=%d feet=%s eye=%s action=%s light=%d album=%d"),
+            Name, Step, *Feet().ToString(), *View->GetComponentLocation().ToString(), *Rest->Activity().ToString(), Lighting, Menu->AlbumMask);
+        FScreenshotRequest::RequestScreenshot(File, true, false);
+    };
+    auto Lens = [&](FVector Eye, FVector Target, float Vertical)
+    {
+        View->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
+        View->SetWorldLocationAndRotation(Eye, (Target - Eye).Rotation());
+        Zoom = Vertical;
+        View->SetFieldOfView(2.f * FMath::RadiansToDegrees(FMath::Atan(FMath::Tan(FMath::DegreesToRadians(.5f * Vertical)) * 16.f / 9.f)));
+    };
+    auto Stand = [&](FVector Ground, float Facing)
+    {
+        ClearPose();
+        GetCharacterMovement()->StopMovementImmediately();
+        SetActorLocation(Ground + FVector(0,0,75), false, nullptr, ETeleportType::TeleportPhysics);
+        Heading = Facing;
+        Figure->SetVisibility(true);
+        UpdateView();
+    };
+    auto CheckPhoto = [&](int32 Bit)
+    {
+        Shutter();
+        Verify(TEXT("Shutter registered landmark"), (Menu->AlbumMask & Bit) == Bit);
+    };
+    const FVector ChairSpot(-7671.56,-32241.42,-641.4);
+    const FVector Bedside(-7285.61,-32035.68,-210.4);
+
+    const FVector ParkSpawn(204,-816,-84);
+    static FVector AirStart;
+    auto Spine=[&](){ return Rig->JointWorld(127).GetLocation()-Rig->JointWorld(4).GetLocation(); };
+
+    if (Step >= 116 && Step < 206)
+    {
+        static const TCHAR* const Pages[] = {
+            TEXT("Menu"), TEXT("Travel"), TEXT("Save"), TEXT("Load"), TEXT("Config"),
+            TEXT("Sound"), TEXT("Help"), TEXT("Expression"), TEXT("Pose")
+        };
+        const TCHAR* Page = Pages[(Step - 116) / 10];
+        if ((Step - 116) % 10 == 0) { Menu->TestOpen(Page); }
+        if ((Step - 116) % 10 == 7)
+        {
+            Verify(Page, Menu->Active() && !Menu->InTitle());
+            Capture(Page);
+        }
+        return;
+    }
+
+    switch (Step)
+    {
+    case 0:
+        Passed = Failed = 0;
+        Menu->TestOpen(TEXT("Title"));
+        break;
+    case 10:
+        Verify(TEXT("Title"), Menu->Active() && Menu->InTitle());
+        Capture(TEXT("Title"));
+        break;
+    case 13:
+        Menu->TestOpen(TEXT("Extra"));
+        break;
+    case 21:
+        Capture(TEXT("Extra"));
+        break;
+    case 24:
+        Menu->TestOpen(TEXT("Walk"));
+        Menu->Weather = Lighting = 0;
+        bUniform = bNoShoes = false;
+        Figure->SetVisibility(true);
+        Command(TEXT("visit"));
+        break;
+    case 82:
+        Verify(TEXT("Extra character"), bVisiting && !Menu->Active() && Figure->IsVisible() && !bSeaside);
+        Capture(TEXT("Visit"));
+        break;
+    case 84:
+        Zone = 1;
+        Reaction = 0;
+        break;
+    case 102:
+        Verify(TEXT("Head reaction"), bVisiting && Zone == 1 && Reaction > 0);
+        Capture(TEXT("HeadReaction"));
+        break;
+    case 106:
+        bVisiting = bForceVisit = false;
+        Zone = 0;
+        Reaction = -1;
+        Rig->React(0,-1);
+        View->AttachToComponent(Boom, FAttachmentTransformRules::SnapToTargetNotIncludingScale, USpringArmComponent::SocketName);
+        View->SetFieldOfView(84);
+        Stand(ParkSpawn, 88.15f);
+        Menu->TestOpen(TEXT("Walk"));
+        break;
+    case 110:
+    {
+        const auto Record = Snapshot();
+        const FVector Here = Feet();
+        bUniform = true;
+        Restore(Record);
+        Verify(TEXT("Snapshot restore in memory"), !bUniform && !bSeaside && FVector::Dist(Feet(), Here) < 3.);
+        break;
+    }
+    case 206:
+        Menu->TestOpen(TEXT("Walk"));
+        break;
+    case 249:
+        Verify(TEXT("Daylight park"), !bSeaside && !bNight && Lighting == 0 && !Menu->Active());
+        Capture(TEXT("ParkDay"));
+        break;
+    case 252:
+        Lens({474,-683,108}, {440,-1680,209}, 46);
+        ShowCard(false);
+        break;
+    case 275:
+        Verify(TEXT("Memory above fountain"), Effects->Card >= 0 && !Effects->bFortune &&
+            Effects->Paper->IsVisible() && Effects->Paper->GetNumSections() > 0 &&
+            Effects->Paper->GetComponentLocation().Equals(FVector(440,-1680,425.4), 1.));
+        Capture(TEXT("FountainMemory"));
+        break;
+    case 278:
+        ShowCard(true);
+        Verify(TEXT("Fortune replaces memory"), Effects->Card >= 0 && Effects->bFortune);
+        break;
+    case 349:
+        Verify(TEXT("Fortune settled on fountain"), Effects->bFortune && Effects->Card >= 2.f &&
+            Effects->Last == Effects->Image && Effects->Paper->IsVisible() &&
+            Effects->Paper->GetComponentLocation().Equals(FVector(440,-1680,425.4), 1.));
+        Capture(TEXT("FountainFortune"));
+        break;
+    case 352:
+        ShowCard(false);
+        Verify(TEXT("Memory replaces fortune"), Effects->Card >= 0 && !Effects->bFortune);
+        break;
+    case 355:
+        SwitchPhoto(true);
+        Lens({-2610,-1230,74.4}, {-5590,-1790,1026.4}, 49);
+        break;
+    case 385:
+        CheckPhoto(1);
+        break;
+    case 389:
+        Lens({-5564,-1570,297.4}, {-8017,-1689,485.4}, 38);
+        break;
+    case 430:
+        CheckPhoto(2);
+        break;
+    case 434:
+        Lens({-2615,-2126,52.4}, {-3195,-2591,129.4}, 50);
+        break;
+    case 478:
+        CheckPhoto(4);
+        break;
+    case 483:
+        Verify(TEXT("Album and book unlock"), bPhoto && Menu->AlbumMask == 7 && Rest->Album == 7);
+        Verify(TEXT("Photo output"), FPaths::FileExists(FPaths::ProjectSavedDir() / TEXT("Review/Capture.png")));
+        SwitchPhoto(false);
+        Menu->TestOpen(TEXT("Map"));
+        break;
+    case 490:
+        Capture(TEXT("AlbumMap"));
+        break;
+    case 494:
+        Menu->TestOpen(TEXT("Album"));
+        break;
+    case 506:
+        Capture(TEXT("Album"));
+        break;
+    case 510:
+        Menu->TestOpen(TEXT("Walk"));
+        Stand({-3070,-2630,-78}, -125);
+        Lens({-2825,-2460,71}, {-3070,-2630,21}, 42);
+        break;
+    case 516:
+        Interact();
+        Verify(TEXT("Read by tree"), Rest->Activity() == TEXT("read"));
+        break;
+    case 547:
+        Capture(TEXT("StoryBook"));
+        break;
+    case 551:
+        Rest->Leave();
+        Stand(ParkSpawn, -90);
+        Lens({204,-552,42}, {204,-816,-4}, 41);
+        break;
+    case 567:
+        Command(TEXT("outfit"));
+        break;
+    case 587:
+        Capture(TEXT("OutfitChange"));
+        break;
+    case 622:
+        Verify(TEXT("Outfit finished"), bUniform && Changing < 0 && !bNoShoes);
+        Capture(TEXT("OutfitAfter"));
+        break;
+    case 626:
+        Stand(ChairSpot, -90);
+        Lens({-7428,-31915,-487}, {-7671,-32146,-537.4}, 45);
+        break;
+    case 636:
+        Interact();
+        Verify(TEXT("Dining seat"), Rest->Activity() == TEXT("sit"));
+        break;
+    case 680:
+        Verify(TEXT("Chair settled"), Rest->Activity() == TEXT("sit") && Rest->Offset().Size2D() > 30.);
+        Capture(TEXT("DiningSeated"));
+        break;
+    case 684:
+        Interact();
+        break;
+    case 697:
+        Verify(TEXT("Stand transition"), Rest->Activity() == TEXT("sit"));
+        Capture(TEXT("DiningRising"));
+        break;
+    case 724:
+        Verify(TEXT("Stand complete"), !Rest->Active() && Rest->Offset().IsNearlyZero() && FVector::Dist2D(Feet(), ChairSpot) < 35.);
+        Capture(TEXT("DiningStanding"));
+        break;
+    case 728:
+        Stand(Bedside, 74);
+        Lens({-7361.77,-32297.76,-61}, {-6725.93,-32074.99,-82}, 56);
+        break;
+    case 772:
+        Verify(TEXT("Bedroom approach"), !Rest->Active() && Rest->Hint(Feet()).Contains(TEXT("躺下")));
+        Capture(TEXT("Bedroom"));
+        break;
+    case 776:
+        Stand(Map->MeadowBench().TransformPosition(FVector(92.,0.,-40.4)), Map->MeadowBench().Rotator().Yaw+180.f);
+        Lens({-5511,-33680,-509}, {-7310,-33680,-620}, 53);
+        break;
+    case 819:
+        Capture(TEXT("RearGarden"));
+        break;
+    case 823:
+        Lens(Map->MeadowBench().TransformPosition(FVector(456.,-115.,109.)),
+             Map->MeadowBench().TransformPosition(FVector(0.,0.,51.)),41);
+        Interact();
+        Verify(TEXT("Garden bench"), Rest->Activity() == TEXT("sit"));
+        break;
+    case 863:
+        Capture(TEXT("GardenSeat"));
+        break;
+    case 867:
+        Rest->Leave();
+        break;
+    case 903:
+        Verify(TEXT("Garden bench released"), !Rest->Active());
+        Figure->SetVisibility(false);
+        Lens({-8137.82,-31207.55,-36.9}, {-7996.92,-31074.16,-127.4}, 58);
+        break;
+    case 949:
+        Verify(TEXT("Unoccupied bathroom"), !Rest->Active() && !Figure->IsVisible());
+        Capture(TEXT("BathRoom"));
+        break;
+    case 953:
+        Stand({-7360,-1680,146}, 0);
+        Lens({-7570,-1570,304}, {-7360,-1680,235}, 43);
+        break;
+    case 968:
+        Interact();
+        Verify(TEXT("Prayer starts"), Rest->Activity() == TEXT("pray") && !bNight);
+        break;
+    case 1012:
+        Verify(TEXT("Prayer before two seconds"), !bNight);
+        Capture(TEXT("Prayer"));
+        break;
+    case 1035:
+        Verify(TEXT("Prayer turns to night"), bNight && Lighting == 3);
+        break;
+    case 1040:
+        Rest->Leave();
+        Menu->Weather = Lighting = 0;
+        OpenDistrict(true,false);
+        Stand({2920,123,12}, -56);
+        Lens({2590,-139,209}, {3000,0,169}, 47);
+        break;
+    case 1080:
+        Interact();
+        Verify(TEXT("Doll placement leaves control free"), Rest->HasDoll() && !Rest->Active() && !Rest->DollFallen());
+        break;
+    case 1115:
+        Verify(TEXT("Doll before two seconds"), Rest->HasDoll() && !Rest->DollFallen());
+        Capture(TEXT("DollOnFrame"));
+        break;
+    case 1120:
+        SwitchPhoto(true);
+        Lens({2580,-134,206}, {2970,0,157}, 47);
+        break;
+    case 1184:
+    {
+        const auto* Toy = Map->Furnishing(TEXT("Toy"));
+        const bool bFell = Rest->DollFallen();
+        Verify(TEXT("Doll position after decision"), Toy && Toy->IsVisible() && Rest->HasDoll() &&
+            FMath::Abs(Toy->GetComponentLocation().Z - (bFell ? 16. : 271.6)) < 2.);
+        Capture(bFell ? TEXT("DollFallen") : TEXT("DollStable"));
+        break;
+    }
+    case 1430:
+        Verify(TEXT("Doll survives photo pause"), bPhoto && Rest->HasDoll());
+        SwitchPhoto(false);
+        Lens({2580,-134,206}, {2970,0,157}, 47);
+        break;
+    case 1723:
+        Verify(TEXT("Doll remains at 9.77 s after photo"), !bPhoto && Rest->HasDoll());
+        break;
+    case 1737:
+        Verify(TEXT("Doll absent at 10.23 s after photo"), !Rest->HasDoll());
+        Capture(TEXT("DollExpired"));
+        break;
+    case 1743:
+        Stand({16015,0,648},180);
+        Map->SetTowerOpen(true);
+        break;
+    case 1762:
+        Interact();
+        Verify(TEXT("Ladder start"),ClimbAge>=0 && Map->TowerOpen());
+        Lens({15840,260,1700},{16100,0,1424},61);
+        break;
+    case 1990:
+        Lens({16425,390,2188},{16152,0,2046},44);
+        break;
+    case 2026:
+        Verify(TEXT("Ladder exit"),ClimbAge<0 && Feet().Z>1890 && GetCharacterMovement()->IsMovingOnGround());
+        Capture(TEXT("TowerTop"));
+        break;
+    case 2031:
+        OpenDistrict(false,false);
+        Stand(ParkSpawn,90);
+        Lens({510,-595,54},{204,-816,21},46);
+        break;
+    case 2051:
+        Ride(true);
+        Verify(TEXT("Ride"),bRiding && JumpMaxCount==3);
+        break;
+    case 2085:
+        {
+            FTransform MountFrame=Map->Furnishing(TEXT("Body"))->GetComponentTransform();
+            MountFrame.SetScale3D(MountFrame.GetScale3D().GetAbs());
+            const FVector Hips=(Rig->JointWorld(5).GetLocation()+Rig->JointWorld(9).GetLocation())*.5;
+            Verify(TEXT("Saddle fit"),MountAge>=.64f && Map->Furnishing(TEXT("Hoof3")) &&
+                FMath::IsNearlyEqual(Mount->GetComponentScale().X,double(PigScale),.001) &&
+                FVector::Dist(Hips,FAnzuRig::RiderHips(MountFrame))<2.);
+            for (int32 Side:{-1,1})
+            {
+                const FVector Wrist=Rig->JointWorld(Side<0?216:237).GetLocation();
+                Verify(TEXT("Mounted hands"),FVector::Dist(Wrist,MountFrame.TransformPosition(FVector(26.,Side*45.,137.)))<4.);
+            }
+        }
+        Capture(TEXT("Saddle"));
+        break;
+    case 2090:
+        Ride(false);
+        Yaw=-90;
+        Heading=90;
+        Lens({204,-540,88},{440,-1680,79.4},50);
+        Aim(true,false,.033f);
+        Aim(false,false,.033f);
+        Verify(TEXT("Right release keeps beret"),Effects->bReady && Effects->Swing<0);
+        Aim(true,false,.033f);
+        Verify(TEXT("Right toggle puts beret away"),!Effects->bReady && Effects->Swing<0 && !Effects->Beret->IsVisible());
+        Aim(true,false,.033f);
+        Aim(false,true,.033f);
+        Verify(TEXT("Aim chooses fountain"),Effects->Goal==1);
+        break;
+    case 2098:
+        Capture(TEXT("Windup"));
+        break;
+    case 2115:
+        Capture(TEXT("Thrown"));
+        break;
+    case 2155:
+        Verify(TEXT("Spare beret landed"),Effects->Swing<0 && !Effects->Beret->IsVisible() && Effects->Card>=0 && !Effects->bFortune);
+        Stand({440,-1300,-85},90);
+        Lens({751,-1045,58},{440,-1409,42},54);
+        break;
+    case 2167:
+        Verify(TEXT("Within coin range"),ByPool());
+        Effects->Change=0.f;
+        Effects->bCoinFree=false;
+        break;
+    case 2190:
+        Capture(TEXT("Coin"));
+        break;
+    case 2216:
+        Verify(TEXT("Coin splash and picture replacement"),Effects->Change<0 && !Effects->Coin->IsVisible() && Effects->bFortune);
+        break;
+    case 2222:
+        Stand(Bedside,74);
+        Lens({-7040,-31983,-31},{-7276,-32024,-129},56);
+        break;
+    case 2235:
+        Interact();
+        Verify(TEXT("Lie on bed"),Rest->Activity()==TEXT("lie"));
+        break;
+    case 2299:
+        Verify(TEXT("Lie settled"),Rest->Active());
+        Rest->Leave();
+        break;
+    case 2358:
+        Verify(TEXT("Stand up from bed"),!Rest->Active());
+        Stand({-7997.26,-31167.34,-210.1},180);
+        break;
+    case 2370:
+        Interact();
+        Verify(TEXT("Instant bath"),Rest->Activity()==TEXT("bath"));
+        break;
+    case 2376:
+        Interact();
+        Verify(TEXT("Leave bath"),!Rest->Active());
+        Stand({-8594.55,-31110.45,-209.4},180);
+        break;
+    case 2395:
+        Interact();
+        UE_LOG(LogTemp,Display,TEXT("Anzu washroom feet %s, nearby %s, action %s"),*Feet().ToString(),*Nearby(),*Rest->Activity().ToString());
+        Verify(TEXT("Washroom seat"),Rest->Activity()==TEXT("wc"));
+        break;
+    case 2473:
+        Rest->Leave();
+        break;
+    case 2550:
+        Verify(TEXT("Washroom exit"),!Rest->Active());
+        Stand(ParkSpawn,90);
+        Lens({204,-541,77},{204,-816,-7},47);
+        break;
+    case 2564:
+        Map->RestoreDoors({TEXT("Library"),TEXT("Twins")});
+        Verify(TEXT("Write isolated slot and continue"),Menu->ReviewSlot(false));
+        break;
+    case 2584:
+        bNoShoes=true;
+        Verify(TEXT("Restore slot, shoes and thumbnail"),Menu->ReviewSlot(true) && !bNoShoes);
+        Verify(TEXT("Save preserves doors"),Map->Opened().Contains(TEXT("Library")) && Map->Opened().Contains(TEXT("Twins")));
+        break;
+    case 2596:
+        Menu->TestOpen(TEXT("Save"));
+        break;
+    case 2603:
+        Menu->TestOpen(TEXT("Walk"));
+        break;
+    case 2610:
+        // Synchronous PNG readback must not skip an entire phase of the airborne pose.
+        GetWorld()->GetWorldSettings()->MaxUndilatedFrameTime=1.f/60.f;
+        Menu->TestOpen(TEXT("Walk"));
+        bUniform=true;
+        Yaw=0;
+        Stand(ParkSpawn,180);
+        Lens({362,-1390,146},{362,-816,113},49);
+        break;
+    case 2628:
+        Verify(TEXT("Launch from ground"),GetCharacterMovement()->IsMovingOnGround() && JumpFromInput());
+        break;
+    case 2638:
+        AirStart=Feet();
+        Verify(TEXT("Air launch"),GetCharacterMovement()->IsFalling() && JumpFromInput() && AirSteps==1 && GetVelocity().X>=314 && GetVelocity().Z>500);
+        break;
+    case 2644:
+        Capture(TEXT("RollStart"));
+        Verify(TEXT("Tuck rotates forward"),Spine().X>8.);
+        break;
+    case 2648:
+        Capture(TEXT("RollMid"));
+        UE_LOG(LogTemp,Display,TEXT("Anzu roll midpoint axis=%s flip=%.3f"),*Spine().ToString(),Flip);
+        Verify(TEXT("Inverted in air"),Spine().Z<-9.);
+        Verify(TEXT("No third foot jump"),!JumpFromInput());
+        break;
+    case 2654:
+        Capture(TEXT("RollOpen"));
+        UE_LOG(LogTemp,Display,TEXT("Anzu roll displacement near apex %s"),*(Feet()-AirStart).ToString());
+        Verify(TEXT("Apex forward and up"),Feet().X-AirStart.X>110 && Feet().Z-AirStart.Z>83.);
+        break;
+    case 2661:
+        Verify(TEXT("Upright before touchdown"),Spine().Z>16.);
+        Capture(TEXT("RollEnd"));
+        break;
+    case 2686:
+        UE_LOG(LogTemp,Display,TEXT("Anzu roll displacement on ground %s"),*(Feet()-AirStart).ToString());
+        Verify(TEXT("Landing clears flip"),GetCharacterMovement()->IsMovingOnGround() && AirSteps==0 && Flip<0.f);
+        Ride(true);
+        break;
+    case 2713:
+        Verify(TEXT("Mounted jump"),JumpFromInput() && AirSteps==0);
+        break;
+    case 2719:
+        Verify(TEXT("Mounted jump two"),JumpFromInput() && AirSteps==1);
+        break;
+    case 2725:
+        Verify(TEXT("Mounted jump three"),JumpFromInput() && AirSteps==2 && Flip<0.f);
+        Verify(TEXT("No fourth mounted jump"),!JumpFromInput());
+        break;
+    case 2776:
+        Ride(false);
+        Stand(ParkSpawn,180);
+        Lens({399,-1058,25},{204,-816,4},43);
+        Aim(true,false,.016f);
+        break;
+    case 2825:
+        Verify(TEXT("Hands retain beret after release"),Effects->bReady && Effects->Beret->IsVisible() && Effects->Swing<0 &&
+            FVector::Distance(Effects->Beret->GetComponentLocation(),Rig->Grip())<2.);
+        Capture(TEXT("HoldHat"));
+        break;
+    case 2830:
+        Aim(true,false,.016f);
+        break;
+    case 2838:
+        Verify(TEXT("Cancel without throw"),!Effects->bReady && !Effects->Beret->IsVisible() && Effects->Swing<0);
+        Verify(TEXT("Window and fullscreen lists"),Menu->ReviewDisplay(0));
+        break;
+    case 2846:
+        Capture(TEXT("Display"));
+        break;
+    case 2848: Verify(TEXT("Sensitivity and TSR stored"),Menu->ReviewDisplay(1)); break;
+    case 2854: Verify(TEXT("Apply preview"),Menu->ReviewDisplay(2)); break;
+    case 2866:
+        Verify(TEXT("Actual window size"),Menu->ReviewDisplay(3));
+        Capture(TEXT("Preview"));
+        break;
+    case 2870: Verify(TEXT("Cancel preview"),Menu->ReviewDisplay(4)); break;
+    case 2882: Verify(TEXT("Original window restored"),Menu->ReviewDisplay(5)); break;
+    case 2886: Verify(TEXT("DLSS Balanced"),Menu->ReviewDisplay(8)); break;
+    case 2894: Verify(TEXT("DLSS Performance"),Menu->ReviewDisplay(9)); break;
+    case 2902: Verify(TEXT("DLAA"),Menu->ReviewDisplay(10)); break;
+    case 2910: Verify(TEXT("DLSS Quality"),Menu->ReviewDisplay(7)); break;
+    case 2920:
+        UE_LOG(LogTemp, Display, TEXT("Anzu story checks passed=%d failed=%d"), Passed, Failed);
+        UE_LOG(LogTemp, Display, TEXT("Anzu review completed"));
+        FPlatformMisc::RequestExit(false);
+        break;
+    default:
+        break;
+    }
+#endif
+}
