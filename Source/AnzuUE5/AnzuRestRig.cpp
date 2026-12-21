@@ -205,6 +205,47 @@ void FAnzuRig::CrouchPose(bool bMoving,bool bWideSkirt)
     }
 }
 
+void FAnzuRig::Blessing()
+{
+    using namespace AnzuPose;
+    // Forehead, sternum, left and right shoulder, then two palms at rest.
+    const float T=PrayerTime;
+    const float Join=Ease(T,1.08f,1.383f);
+    const float Up=Ease(T,.04f,.337f)*(1.f-Ease(T,1.92f,2.296f));
+    const float Bow=Ease(T,1.22f,1.56f)*(1.f-Ease(T,1.78f,2.14f));
+    Bend(125,-4.f*Bow);
+    Bend(127,-5.1f*Up-7.2f*Bow);
+    const auto Chest=Joints[127].Position;
+    for (const int Arm:{233,212})
+    {
+        const float Side=Arm==212?1.f:-1.f;
+        const float Weight=Arm==233?Up:Ease(T,.77f,1.35f)*(1.f-Ease(T,1.92f,2.29f));
+        if (Weight<.001f) continue;
+        const auto Center=Chest+FVector3f(-22.3f,Side*1.61f,-10.1f);
+        auto Wrist=Center;
+        if (Arm==233)
+        {
+            Wrist=FMath::Lerp(Chest+FVector3f(-20.5f,-3.72f,10.3f),Chest+FVector3f(-18.4f,-1.43f,-18.6f),Ease(T,.35f,.62f));
+            Wrist=FMath::Lerp(Wrist,Chest+FVector3f(-16.1f,7.3f,-10.4f),Ease(T,.64f,.832f));
+            Wrist=FMath::Lerp(Wrist,Chest+FVector3f(-16.1f,-13.3f,-10.4f),Ease(T,.861f,1.066f));
+            Wrist=FMath::Lerp(Wrist,Center,Join);
+        }
+        Reach(Arm,Arm+2,Arm+4,Wrist,FVector3f(.17f,Side*.61f,-1.f),Weight);
+        const FVector3f Along=FMath::Lerp(FVector3f(.17f,-.08f,.986f),FVector3f(-.18f,0.f,.986f),Join);
+        const auto Palm=FMath::Lerp(FVector3f(.873f,-Side*.38f,0),FVector3f(0,-Side,0),Join);
+        // Interpolate from the sampled hand rotation, including individual digits.
+        const int32 First=Arm+4;
+        FQuat4f Saved[16];
+        for (int32 I=0;I<16;++I) Saved[I]=Joints[First+I].Rotation;
+        RelaxHand(Arm,Along,Palm,.116f-.087f*Join);
+        for (int32 I=0;I<16;++I)
+        {
+            const FQuat4f Turn=Joints[First+I].Rotation;
+            Rotate(First+I,FQuat4f::Slerp(Turn,Saved[I],1.f-Weight)*Turn.Inverse());
+        }
+    }
+}
+
 void FAnzuRig::Footing(float Dt,bool bShoeless)
 {
     const ACharacter* Walker=Cast<ACharacter>(Body->GetOwner());
@@ -580,6 +621,7 @@ void FAnzuRest::Pose(FAnzuRig& Rig)
         Rig.Reach(Arm,Arm+2,Arm+4,Rig.Joints[125].Position+AnzuPose::D(14.7f*Sign,4.f,1.f),
             AnzuPose::D(Sign,-.34f,.57f),.94f*FMath::Abs(Side));
     }
+    if (MirrorDancing()) MirrorPose(Rig);
     if (Action==TEXT("wc")) { Lift(Rig); }
     if (Action==TEXT("bath"))
     {
@@ -632,6 +674,7 @@ void FAnzuRest::Pose(FAnzuRig& Rig)
             Rig.Aim(Wrist+1,Wrist+2,FVector3f(-.77f,-Side*.53f,-.39f),W);
         }
     }
+    if (Working()) HomePose(Rig);
     if (ToyAge>=0 && Action==TEXT("sit") && !Rig.bAnri) { Cradle(Rig); }
 
 }

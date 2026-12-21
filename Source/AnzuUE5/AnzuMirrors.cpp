@@ -28,8 +28,10 @@ namespace
 
 void AAnzuDistrict::ReflectRoom(FVector Eye,FRotator View,double HorizontalFOV,float Dt)
 {
+    if (MirrorQuality==0) return;
+    const bool bBudget=MirrorQuality==1;
     int32 Found=INDEX_NONE;
-    double Best=1175.;
+    double Best=bBudget?540.:1175.;
     if (Eye.Y< -29800. && Eye.Y> -33600.)
     {
         for (int32 I=0;I<UE_ARRAY_COUNT(Mirrors);++I)
@@ -111,7 +113,7 @@ void AAnzuDistrict::ReflectRoom(FVector Eye,FRotator View,double HorizontalFOV,f
         ReflectionView->RegisterComponent();
     }
     MirrorAge+=Dt;
-    if (CurrentMirror==Found && MirrorAge<(Best>420.?1./20.:1./50.)) return;
+    if (CurrentMirror==Found && MirrorAge<(bBudget?1./10.:Best>420.?1./20.:1./50.)) return;
     MirrorAge=0.;
     const auto& M=Mirrors[Found];
     const FVector N=M.Normal(),C=M.Center(),Up=FVector::UpVector,Side=Up.Cross(N);
@@ -119,8 +121,15 @@ void AAnzuDistrict::ReflectRoom(FVector Eye,FRotator View,double HorizontalFOV,f
     if (CurrentMirror!=Found)
     {
         const bool bPortrait=M.Tall>1.5;
+        // The recessed wardrobe has no direct view of the sky from behind
+        // the glass. Calibrate only its receiver, leaving open rooms alone.
+        if (auto* Surface=Cast<UMaterialInstanceDynamic>(MirrorSurface->GetMaterial(0)))
+            Surface->SetScalarParameterValue(TEXT("GlassGain"),bPortrait?4.85f:1.f);
         auto* Target=ReflectionView->TextureTarget.Get();
-        const int32 Width=bPortrait?544:768,Height=bPortrait?1024:512;
+        const int32 Width=(bPortrait?544:768)/(bBudget?2:1),Height=(bPortrait?1024:512)/(bBudget?2:1);
+        ReflectionView->PostProcessSettings.DynamicGlobalIlluminationMethod=bBudget?EDynamicGlobalIlluminationMethod::None:EDynamicGlobalIlluminationMethod::Lumen;
+        ReflectionView->ShowFlags.SetLumenGlobalIllumination(!bBudget);
+        ReflectionView->ShowFlags.SetDynamicShadows(!bBudget);
         if (Target->SizeX!=Width || Target->SizeY!=Height) { Target->ResizeTarget(Width,Height); }
         ReflectionView->bCameraCutThisFrame=true;
         CurrentMirror=Found;

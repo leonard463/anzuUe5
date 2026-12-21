@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>坡、街、港　／　山手散步</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#faf8ef;color:#193c35;font:16px/1.72 "Microsoft YaHei","Yu Gothic",sans-serif}
+main,nav,footer{margin:auto;width:min(1280px,91%)}a{color:#87452c;text-underline-offset:.28em}b,button{color:inherit}nav,footer{display:flex;gap:1.8rem;align-items:center;padding:1rem 0;font-size:.88rem;flex-wrap:wrap}nav{border-bottom:1px solid #b8c2b6}nav b{margin-right:auto;letter-spacing:.11em}section{padding:3rem 0;border-bottom:1px solid #c4cbbe}
+.eyebrow{font-size:.8rem;letter-spacing:.22em;color:#9a4828;font-weight:700}h1,h2,h3{font-family:Georgia,"Yu Mincho","SimSun",serif;line-height:1.19;margin:.7rem 0 1.2rem}h1{font-size:clamp(2.5rem,5.3vw,5.2rem);letter-spacing:.08em}h2{font-size:clamp(1.8rem,3vw,2.7rem)}h3{font-size:1.24rem}p{max-width:58em}aside,figcaption,footer{font-size:.87rem;color:#45645b}figure{margin:0}figcaption{padding:.6rem 0;line-height:1.65}img{display:block;width:100%;aspect-ratio:1.5;object-fit:cover}header,.split,.gallery{display:grid;gap:clamp(1rem,3vw,3.5rem);align-items:center}header{grid-template-columns:.96fr 1.1fr;min-height:35vh;margin:2rem 0 0}header img{aspect-ratio:1.85}.split{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}.gallery{grid-template-columns:repeat(3,minmax(0,1fr));gap:1.4rem;align-items:start;margin-top:1.8rem}.map{background:#ecede1;border:1px solid #d4d7c9}.map>svg,figure>svg{display:block;width:100%;height:auto}.pills{display:flex;flex-wrap:wrap;gap:.5rem;margin:.6rem 0 1.2rem}button{font:inherit;font-size:.85rem;cursor:pointer;border:1px solid #35574c;border-radius:99px;padding:.28rem 1rem;background:transparent}button[aria-pressed=true]{background:#204b40;color:#fff}button:hover{border-color:#a85d3b}table{font-size:.91rem;width:100%;border-collapse:collapse}th,td{padding:.9rem .6rem;text-align:left;border-bottom:1px solid #c9cabb;vertical-align:top}th{color:#81543c;font-weight:500}td:nth-child(2){white-space:nowrap;font-variant-numeric:tabular-nums}.tab{overflow:auto}ul{padding-left:1.3rem}li{margin-bottom:.68rem}hr{border:0;border-top:1px solid #c3c9b9;margin:1.2rem 0}.scale{display:flex;gap:1rem;align-items:center;flex-wrap:wrap;font-size:.88rem}.scale i{display:inline-block;height:.75em;width:.75em;border-radius:50%;margin-right:.35rem}#paper text{font-weight:600;paint-order:stroke;stroke:#faf8ef;stroke-width:2.8px;fill:#19382f;stroke-linejoin:round}#sectionView text{font-size:14px;fill:#42574e}.links{display:flex;gap:1rem;flex-wrap:wrap}.strong{font-size:1.11rem;font-family:"Yu Mincho","SimSun",serif;font-weight:bold}
+@media(max-width:790px){header,.split,.gallery{grid-template-columns:1fr}header{margin-top:2rem}nav{gap:.65rem}section{padding:2rem 0}.gallery{gap:.7rem}td:first-child{min-width:10rem}td:last-child{min-width:18rem}}
+</style></head>
+<body>
+<nav><b>YOKOHAMA　／　山手</b><a href="index.html">实景照片与影像</a><a href="#slope">邮局拐角</a><a href="#motor">车辆</a><a href="#port">庭园与港湾</a></nav>
+<main>
+<header><div><div class="eyebrow">FIELD NOTES　/　山手町</div><h1>坡、街、港</h1>
+<p>沿石川町的坡道走上山手，住宅的石墙逐渐被花篱和洋馆代替。以下图层来自游戏的道路中心线、宅基地和公园步道。实景用来确定构造与尺度，重要地点沿用原有故事布局。</p>
+<div class="links"><a href="https://www.hama-midorinokyokai.or.jp/yamate-seiyoukan/map.php">西洋馆散步路线 ↗</a><a href="index.html#target">画质参考 ↗</a></div></div>
+<figure data-id="i3"></figure></header>
+<section class="split"><div>
+<div class="pills" id="layers"><button aria-pressed="true" data-layer="roads">道路</button><button aria-pressed="true" data-layer="houses">宅基地</button><button aria-pressed="true" data-layer="garden">公园步道</button><button aria-pressed="true" data-layer="marks">地标</button></div>
+<div class="map"><svg id="paper" role="img" aria-label="山手游戏地块轮廓与主路" viewBox="-500 -33 640 476"></svg></div></div>
+<div><div class="eyebrow">01　/　DISTRICT</div><h2>从坡下到台地</h2>
+<div class="scale"><span><i style="background:#a67454"></i><b id="lots"></b> 个建筑地块</span><span><i style="background:#35574c"></i><b id="ways"></b> 条道路</span></div>
+<p>公园、教堂、喷泉、鹰仓家和学校由几条不同宽度的街巷串联。切换图层可单独查看新规划地块。下方横街衔接邮局，图上方是海岸。图中没有绘制保留的旧建筑轮廓。</p>
+<hr><p class="strong">山手町的沿街剖面</p><p>窄巷沿边墙布置侧沟、检修盖和单侧架空线。面向坡道的车库设在挡土墙下，入户台阶在一旁抬高。街角降低树篱密度，给行人和来车留视线。</p>
+<div class="links"><a href="https://www.google.com/maps/@?api=1&amp;map_action=pano&amp;viewpoint=35.4349348,139.6466254&amp;heading=35.43&amp;pitch=0&amp;fov=75">山手车库街景 ↗</a><a href="https://www.google.com/maps/@?api=1&amp;map_action=pano&amp;viewpoint=35.4350418,139.6452856&amp;heading=155&amp;pitch=0&amp;fov=75">住宅绿篱街景 ↗</a></div>
+</div></section>
+<section id="slope"><div class="eyebrow">02　/　ISHIKAWACHŌ</div><h2>路在上坡，车位只留排水坡</h2>
+<div class="split"><figure>
+<svg id="sectionView" role="img" aria-label="邮局街道及停车地面模型标高对照" viewBox="0 0 640 304"></svg>
+<figcaption>由地形函数采样。横轴是沿坡向的距离，纵轴按米标高放大，橙线和绿线分别取车位中心线和车行道中心线。灰色圆点代表三处泊位的纵向位置。</figcaption></figure>
+<div>
+<p><a href="https://www.google.com/maps/@?api=1&amp;map_action=pano&amp;viewpoint=35.4380804,139.6436911&amp;heading=140&amp;pitch=0&amp;fov=88">35.4380804, 139.6436911 · 进入谷歌街景 ↗</a></p>
+<p>从横街朝坡上看，左边是邮筒、短防撞柱和砖步道，右边的停车入口与窄侧沟顺接。近侧空一格，两辆车往上错开。横街沿边保留低墙、棕栏杆与电杆，黄牌沿用背景图中的样式。</p>
+<aside>场景采用 1.4% 纵坡和 0.65% 横坡。坡度与车位间距依据本项目净空选定，现场街景只用作空间参考。</aside>
+</div></div>
+<div class="gallery"><figure data-id="j7"></figure><figure data-id="i2"></figure><figure data-id="n1"></figure></div></section>
+<section id="motor"><div class="eyebrow">03　/　COACHWORK</div><h2>停在路边时，先辨得出车型</h2>
+<div class="tab"><table><thead><tr><th>造型参照</th><th>本项目长 × 宽 × 高（米）</th><th>侧影与前脸</th></tr></thead><tbody>
+<tr><td><a href="https://toyota.jp/prius/design/">Toyota Prius</a></td><td>4.600 × 1.780 × 1.430</td><td>前风挡与低鼻盖形成长缓坡，灯带收窄后包入轮眉，尾窗压低。</td></tr>
+<tr><td><a href="https://toyota.jp/alphard/design/">Toyota Alphard</a></td><td>4.995 × 1.850 × 1.935</td><td>多层格栅向两侧折返。长窗带、侧滑门和高车顶区别于轻自动车。</td></tr>
+<tr><td><a href="https://www.honda.co.jp/Nbox/">Honda N-BOX</a></td><td>3.395 × 1.475 × 1.790</td><td>短前悬、窄轮距、高车顶，圆灯嵌入圆角外框，能停进住宅院门旁的小车位。</td></tr>
+<tr><td><a href="https://www.mercedes-benz.co.jp/passengercars/models/saloon/c-class/overview.html">Mercedes-Benz C-Class</a></td><td>4.755 × 1.820 × 1.435</td><td>引擎盖延长，前轴靠前，格栅与两侧进气口分层，下唇绕角向后收。</td></tr></tbody></table></div>
+<p>车型与配色结合街景中的停放方式选取，按住宅、路侧和公园停车场分别布置。车辆为自建外形，尺寸用于泊位和车身相互避让。<a href="https://tochigara.jp/city/14104/">中区统计</a>的范围大于山手町，无法据此推定单条街道或单户的收入及车型。</p></section>
+<section id="port"><div class="eyebrow">04　/　PARK &amp; HARBOUR</div><h2>从樱花树下到海边</h2>
+<div class="gallery"><figure data-id="k5"></figure><figure data-id="m0"></figure><figure data-id="h1"></figure></div>
+<div class="gallery"><article><h3>园路与喷泉</h3>
+<p>背向花园望向砖楼，背景左半边只留石饰，樱树一侧安排一盏高灯。步道小灯在路缘外独立落地。对照<a href="https://www.welcome.city.yokohama.jp/spot/details.php?bbid=182">港の見える丘公園</a>的多层花境和观景关系。</p></article>
+<article><h3>海岸与摩天轮</h3><p>以<a href="https://cosmoworld.jp/cosmoclock21/">コスモクロック21</a>为造型依据。总高 112.5 米，轮圈直径约 100 米，60 个座舱在转动时保持竖直。港湾按展望台视线压缩，摩天轮在游戏中的方位服从取景。</p></article>
+<article><h3>天气与表面</h3><p>晴天观察檐下、灰泥和树冠阴影。阴天保留墙根和窗框的深浅层次。雨天观察开阔路面、沟槽、树下与衣料的反光差异。日落后由沿街灯和喷泉衬出路径。</p></article></div>
+</section></main><footer>外圈建筑、道路与标高加工自<a href="https://github.com/gsi-cyberjapan/optimal_bvmap">国土地理院矢量瓦片</a>及<a href="https://maps.gsi.go.jp/development/demtile.html">高程瓦片</a>。现场照片归各来源所有。<a href="#">返回顶部 ↑</a></footer>
+<script src="library.js"></script>
+<script>
+const area=__WALK_MAP__, profile=__POST_PROFILE__;
+const $=s=>document.getElementById(s),ns='http://www.w3.org/2000/svg';
+function svg(parent,tag,props,label){const g=document.createElementNS(ns,tag);for(let a in props)g.setAttribute(a,props[a]);if(label)g.textContent=label;parent.append(g);return g}
+function path(g,p,col,w,fill='none',close=false){return svg(g,'path',{d:'M'+p.map(q=>q.join(',')).join('L')+(close?'Z':''),fill,stroke:col,'stroke-width':w,'stroke-linecap':'round','stroke-linejoin':'round'})}
+for(let el of document.querySelectorAll('figure[data-id]')){
+  const photo=photos.find(p=>p.id===el.dataset.id);
+  const a=document.createElement('a'),img=new Image(),caption=document.createElement('figcaption'),site=document.createElement('a');
+  a.href=img.src='images/'+photo.id+'.jpg';img.alt=photo.site;img.loading='lazy';a.append(img);site.href=photo.source;site.textContent=photo.site+' ↗';caption.append(site,'　'+photo.note);el.append(a,caption)
+}
+const paper=$('paper'),project=p=>[p[0],-p[1]],group=(id)=>svg(paper,'g',{id});
+path(paper,[[-500,-40],[145,-40],[145,18],...area.coast.map(project).reverse(),[-500,37]],'#6e9d9c',.6,'#b3d4d2',true);
+const houses=group('houses'),roads=group('roads'),garden=group('garden'),marks=group('marks');
+for(let p of area.homes)path(houses,p.map(project),'#a67454',.52,'#c09777',true);
+for(let edge of [true,false])for(let [key,w,p]of area.roads)path(roads,p.map(project),edge?'#284e43':'#fcfbef',edge?w+1.44:w);
+for(let p of area.trails)path(garden,p.map(project),'#bd8528',1.93);
+for(let [x,y,name,dx,dy]of [[-70.86,305,'鹰仓家',-38,31],[-17.86,290,'石川町邮局',30,21],[-418,90,'学校',-18,-22],[-17.86,59,'公园前路口',30,24],[-50.8,16.8,'教堂',-51,-19],[.36,16.8,'樱花喷泉',21,23],[4.4,1.4,'展望台',15,-11]]){
+  path(marks,[[x,y],[x+dx*.85,y+dy*.85]],'#8f4030',.95);
+  svg(marks,'circle',{cx:x,cy:y,r:3.7,fill:'#b95334',stroke:'white','stroke-width':1.15});
+  svg(marks,'text',{x:x+dx,y:y+dy,'font-size':12,'text-anchor':dx<-24?'end':'start'},name)
+}
+path(paper,[[-465,402],[-465,408],[-365,408],[-365,402]],'#204b40',1.6);
+svg(paper,'text',{x:-427,y:400,'font-size':10},'100 m');
+$('ways').textContent=area.roads.length;$('lots').textContent=area.homes.length;
+for(let b of document.querySelectorAll('[data-layer]'))b.onclick=()=>{let on=b.getAttribute('aria-pressed')!=='true';b.setAttribute('aria-pressed',on);$(b.dataset.layer).style.display=on?'':'none'};
+const graph=$('sectionView'),x=t=>73+t*44.8,y=h=>240-(h+8)*121;
+for(let h=-8;h<=-6.5;h+=.5){path(graph,[[73,y(h)],[617,y(h)]],'#d7d9cb',1);svg(graph,'text',{x:9,y:y(h)+5},h.toFixed(1)+' m')}
+for(let t=0;t<=12;t+=2){svg(graph,'text',{x:x(t),y:267,'text-anchor':'middle'},t+' m')}
+for(let [i,col,label]of [[1,'#206253','坡道'],[2,'#ac512e','停车坪']]){
+  path(graph,profile.filter(p=>p[i]!=null).map(p=>[x(p[0]),y(p[i])]),col,3.15);
+  const a=91+(i-1)*125;path(graph,[[a,25],[a+20,25]],col,3.4);
+  svg(graph,'text',{x:a+26,y:30},label)
+}
+for(let n=0;n<3;n++){let t=.971+2.391*(n+.5),h=profile[Math.round(t*20)][2];svg(graph,'circle',{cx:x(t),cy:y(h),r:5.3,fill:'#59635d',stroke:'white','stroke-width':1.55})}
+</script></body></html>

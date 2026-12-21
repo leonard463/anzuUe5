@@ -1,5 +1,6 @@
-param([ValidateRange(0,2)][int]$Detail=0,[switch]$Bootstrap,[ValidateRange(0,4)][int]$Upscale=1)
+param([ValidateRange(0,5)][int]$Detail=0,[switch]$Bootstrap,[ValidateRange(0,6)][int]$Upscale=1)
 $ErrorActionPreference='Stop'
+if(!$PSBoundParameters.ContainsKey('Upscale') -and $Detail -ge 3){ $Upscale=if($Detail -eq 5){6}else{5} }
 $project=(Resolve-Path -LiteralPath "$PSScriptRoot\..").Path
 $game=Join-Path $project 'Playable\Windows'
 $exe=Join-Path $game 'AnzuUE5\Binaries\Win64\AnzuUE5-Win64-Shipping.exe'

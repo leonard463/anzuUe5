@@ -1,4 +1,5 @@
 #include "AnzuGameMode.h"
+#include "AnzuVending.h"
 #include "AnzuEffects.h"
 #include "AnzuMenu.h"
 #include "AnzuMedia.h"
@@ -14,6 +15,7 @@
 void AAnzuWalker::SwitchCharacter()
 {
     if (bSwitchPending) return;
+    if (Vending) Vending->End();
     if (Pair)
     {
         LeavePair(false);
@@ -139,6 +141,7 @@ bool AAnzuWalker::TickCharacterSwitch(APlayerController* PC,float Dt)
         bUniform=bAnri?bAnriUniform:bAnzuUniform;
         Swap(bNoShoes,bOtherNoShoes);
         Rig->SetAnri(bAnri);
+        Rest->SetResident(bAnri);
         Rig->Equipped=Menu->Equipment[bAnri?1:0];
         Media->SetAnri(bAnri);
         Menu->bAnri=bAnri;

@@ -14,7 +14,8 @@ void FAnzuMedia::Init(AActor* Actor)
 {
     Owner=Actor;
     bSilent=FParse::Param(FCommandLine::Get(),TEXT("nosound")) || FParse::Param(FCommandLine::Get(),TEXT("AnzuReview")) || FParse::Param(FCommandLine::Get(),TEXT("AnzuCheckBoot"));
-    for (const TCHAR* Id:{TEXT("park"),TEXT("cape"),TEXT("gearbell"),TEXT("aim"),TEXT("alice"),TEXT("bunnyStart"),TEXT("double"),TEXT("fire"),TEXT("photo"),TEXT("pray"),TEXT("push"),TEXT("rail"),TEXT("uniform"),TEXT("wave"),TEXT("conf"),TEXT("main"),TEXT("over"),TEXT("sub"),
+    for (const TCHAR* Id:{TEXT("vend_select"),TEXT("vend_kick"),TEXT("vend_drop"),TEXT("vend_open"),TEXT("vend_sip"),
+        TEXT("park"),TEXT("cape"),TEXT("gearbell"),TEXT("aim"),TEXT("alice"),TEXT("bunnyStart"),TEXT("double"),TEXT("fire"),TEXT("photo"),TEXT("pray"),TEXT("push"),TEXT("rail"),TEXT("uniform"),TEXT("wave"),TEXT("conf"),TEXT("main"),TEXT("over"),TEXT("sub"),
         TEXT("anri_aim"),TEXT("anri_fire"),TEXT("anri_pray"),TEXT("anri_bunnyStart"),TEXT("anri_wave"),TEXT("anri_photo"),TEXT("anri_double"),TEXT("anri_push"),TEXT("anri_rail"),TEXT("anri_uniform"),TEXT("anri_office"),TEXT("anri_toast"),TEXT("anri_photoStart"),TEXT("anri_lineUp")})
     {
         FString Path=FString::Printf(TEXT("/Game/Anzu/Sound/S_%s.S_%s"),Id,Id);

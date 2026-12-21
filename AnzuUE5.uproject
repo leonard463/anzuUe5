@@ -2,7 +2,7 @@
   "FileVersion": 3,
   "EngineAssociation": "5.9",
   "Category": "Games",
-  "Description": "Clover Day's Anzu Edition v0.0.5",
+  "Description": "Clover Day's Anzu Edition",
   "Modules": [
     {
       "Name": "AnzuUE5",

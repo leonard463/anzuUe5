@@ -163,10 +163,7 @@ def window(model, axis, sign, l, r, b, t, plane):
     cafe = model == 64 and front and b < 1
     trim = CEDAR if cafe or model == 72 else (SLATE if model == 174 else TRIM)
     x = .5 * (l + r)
-    # Keep the cafe front glazing transparent. Fit parallax panes only to
-    # the original opaque rear and side windows. The UV offset selects them
-    # without altering door glass or any other pane sharing the same material.
-    if not front:
+    if not front or (not cafe and b>.89):
         k = len(vertices)
         island = 32. + 2*(len(glazing)//4)
         for a, h, u, v in ((l,b,0,0),(r,b,1,0),(r,t,1,1),(l,t,0,1)):
@@ -413,6 +410,8 @@ def apartments():
 
 def export(model):
     label = f'SM_Facade_{model:04d}' if model < 8000 else f'SM_Detail_{model-8000:04d}'
+    if 2000 <= model < 3000:
+        label = f'SM_Atelier_{model:04d}'
     slots = sorted(set(finishes))
     mesh = bpy.data.meshes.new(label)
     mesh.from_pydata(vertices, [], faces)
@@ -463,6 +462,18 @@ def export(model):
         if key in glazing:
             buf[i, 6:8] = glazing[key]
     buf[:, 8].view('<u4')[:] = 0xffffffff
+    if paints:
+        colors = np.full((len(vertices),4),255,np.uint8)
+        for i,rgb in paints.items():
+            colors[i,:3] = rgb
+        buf[:,8].view('<u4')[:] = colors.view('<u4').ravel()[vindex]
+    if 2000 <= model < 3000:
+        if not np.isfinite(buf[:,:8]).all() or (np.linalg.norm(normal,axis=1)<.87).any():
+            raise ValueError(label+' invalid geometry')
+        tri = xyz[triangles]
+        area2 = np.linalg.norm(np.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0]),axis=1)
+        if (area2<1.e-10).any():
+            raise ValueError(label+' degenerate triangles')
     matid = material[source]
     sections = (np.bincount(matid) * 3).tolist()
     indices = triangles[np.argsort(matid, kind='stable')].astype('<i4')
@@ -477,6 +488,9 @@ def export(model):
     bpy.data.meshes.remove(mesh)
 
 
+atelier = root / 'Tools' / 'YamateAtelier.py'
+exec(compile(atelier.read_text(encoding='utf-8-sig'), str(atelier), 'exec'))
+make_atelier()
 for model, w, d in [(64,4.49,3.48),(68,4.40,3.89),(72,4.18,3.62),(174,4.79,3.98),(76,5.62,4.11),(170,5.62,3.89)]:
     glazing.clear()
     vertices.clear()
@@ -503,4 +517,6 @@ for model, w, d in [(64,4.49,3.48),(68,4.40,3.89),(72,4.18,3.62),(174,4.79,3.98)
     export(model)
 details = root / 'Tools' / 'YamateJoinery.py'
 exec(compile(details.read_text(encoding='utf-8-sig'), str(details), 'exec'))
+enclosure = root / 'Tools' / 'YamateEnvelope.py'
+exec(compile(enclosure.read_text(encoding='utf-8-sig'), str(enclosure), 'exec'))
 (out / 'kit.json').write_text(json.dumps(library, indent=2), encoding='utf-8')

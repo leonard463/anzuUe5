@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "InputCoreTypes.h"
+#include "AnzuGraphics.h"
 
 class AHUD;
 class APlayerController;
@@ -16,8 +17,14 @@ public:
     TFunction<void(TSharedPtr<FJsonObject>)> Apply;
     TFunction<void(FName)> Action;
 
-    int32 Quality = 0;
-    int32 Upscale = 1;
+    int32 Quality = AnzuGraphics::Cinema;
+    AnzuGraphics::FTuning Graphics;
+    void ChooseQuality(int32 Id);
+    bool UsesLumen() const
+    {
+        return Graphics.Get(Quality,AnzuGraphics::GI)>0 || Graphics.Get(Quality,AnzuGraphics::Reflection)>=2;
+    }
+    int32 Upscale = 4;
     bool bDLSS = false;
     bool bShowFPS = false;
     bool bHardwareRT = false;
@@ -26,12 +33,15 @@ public:
     bool bRTSupported = false;
     float Sensitivity = 1.f;
     void MouseDelta(APlayerController* PC,float& X,float& Y) const;
-    void ToggleWindow();
 #if !UE_BUILD_SHIPPING
     bool ReviewDisplay(int32 Phase);
 #endif
     int32 Weather = 0;
-    int32 AlbumMask = 0;
+    float ClockHour = 14.f;
+    int32 TargetHour = 15;
+    int32 TargetWeather = -1;
+    bool bCanMeditate = false;
+    FString SkyName;
     float Music = .48f;
     float Voice = .85f;
     float MenuVolume = .38f;

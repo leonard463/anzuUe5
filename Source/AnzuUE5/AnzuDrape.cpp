@@ -595,7 +595,7 @@ void FAnzuRig::FDrape::UpdateNormals()
     }
 }
 
-void FAnzuRig::SeparateHair(bool bUniform,float Dt)
+void FAnzuRig::SeparateHair(bool bUniform,float Dt,float Squat)
 {
     const int32 HairId=Pieces.IndexOfByPredicate([](const FPiece& Part){ return Part.Tag==4; });
     auto& Locks=Pieces[HairId];
@@ -667,17 +667,32 @@ void FAnzuRig::SeparateHair(bool bUniform,float Dt)
         for (int32 Offset:{0,1,BackCols,BackCols+1}) Lift[K+Offset]=FMath::Max(Lift[K+Offset],Gap);
     }
     // Adjacent strands move as a layer. Separate immediately, relax gradually.
-    Spread(Lift,1.25f);
+    Spread(Lift,1.25f-.56f*Squat);
+    if (Squat>0.f)
+    {
+        float Relax[Count];
+        for (int32 Iter=0;Iter<6;++Iter)
+        {
+            FMemory::Memcpy(Relax,Lift,sizeof(Lift));
+            for (int32 K=BackCols;K<Count-BackCols;++K)
+            {
+                if (K%BackCols==0 || K%BackCols==BackCols-1) continue;
+                const float Mean=.25f*(Relax[K-1]+Relax[K+1]+Relax[K-BackCols]+Relax[K+BackCols]);
+                Lift[K]=FMath::Lerp(Relax[K],Mean,.75f*Squat);
+            }
+        }
+    }
     const float Decay=FMath::Exp(-18.f*Dt);
     for (int32 K=0;K<Count;++K) HairLift[K]=FMath::Max(Lift[K],HairLift[K]*Decay);
     const FVector3f Side=Hip.Rotation.GetRightVector(),Up=Hip.Rotation.GetUpVector();
     for (int32 I=0;I<Locks.P.Num();++I)
     {
         const FVector3f P=Local(Locks.P[I]);
-        if (P.Z>38.f || P.X<0.f) continue;
+        if (P.Z>38.f || P.X< -10.f*Squat) continue;
         float U,V;
         const int32 K=Cell(P,U,V);
-        const float T=1.f-FMath::SmoothStep(21.f,38.f,P.Z);
+        const float Fade=FMath::Lerp(P.X>=0.f?1.f:0.f,FMath::SmoothStep(-10.f,4.f,P.X),Squat);
+        const float T=Fade*(1.f-FMath::SmoothStep(15.f+6.f*(1.f-Squat),38.f,P.Z));
         const float Push=Sample(HairLift,K,U,V)*T;
         if (Push<=.001f) continue;
         Locks.P[I]+=FVector(Back*Push);

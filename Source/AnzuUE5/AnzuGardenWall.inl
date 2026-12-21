@@ -47,6 +47,35 @@ namespace AnzuGarden
             const bool bLamp=Name==TEXT("BGTerrace");
             const bool bBoundary=Name==TEXT("District 74 Lime");
             if (!bLamp && !bBoundary && Name!=TEXT("BGCypress")) continue;
+            if (Name==TEXT("BGCypress"))
+            {
+                auto* Shape=LoadObject<UStaticMesh>(nullptr,TEXT("/Game/Anzu/Architecture/SM_Atelier_2510.SM_Atelier_2510"));
+                auto* Needles=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Anzu/Materials/M_YamateLeaf.M_YamateLeaf"));
+                if (Shape && Needles)
+                {
+                    auto* Grove=NewObject<UInstancedStaticMeshComponent>(Yard);
+                    Grove->SetupAttachment(Yard->GetRootComponent());
+                    Grove->SetStaticMesh(Shape);
+                    Grove->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+                    Grove->SetCanEverAffectNavigation(false);
+                    Grove->SetGenerateOverlapEvents(false);
+                    Grove->SetCastShadow(true);
+                    for (int32 Slot=0;Slot<Grove->GetNumMaterials();++Slot)
+                        if (Grove->GetMaterial(Slot)==Map->MaterialAt(179)) Grove->SetMaterial(Slot,Needles);
+                    constexpr double Spans[]={1738.,1694.,1684.,-467.,-178.};
+                    constexpr double Depths[]={-1732.,-2941.,-4562.,-2432.,-4463.};
+                    for (int32 I=0;I<5;++I)
+                    {
+                        const FVector Root=World[Id].TransformPosition(FVector(Depths[I],Spans[I],-36.));
+                        if (Root.Y< -34600. && Root.X> -7020.) continue;
+                        const double Width=I%2?.94:1.106;
+                        Grove->AddInstance(FTransform(FRotator(0,I*137.,0),Root,FVector(Width,Width,I%2?.981:1.049)));
+                    }
+                    UE_LOG(LogTemp,Display,TEXT("Anzu garden cypresses %d"),Grove->GetInstanceCount());
+                    Grove->RegisterComponent();
+                    continue;
+                }
+            }
             const auto& Data=Meshes[Node->GetIntegerField(TEXT("mesh"))]->AsObject();
             const auto& Slots=Node->GetArrayField(TEXT("slots"));
             AnzuData::FShape S;

@@ -3,6 +3,7 @@
 #include "AnzuDistrict.h"
 #include "Materials/MaterialInterface.h"
 #include "ProceduralMeshComponent.h"
+#include "Components/BoxComponent.h"
 #include <initializer_list>
 
 namespace AnzuSurvey
@@ -15,7 +16,7 @@ namespace AnzuSurvey
         enum EFinish : int32
         {
             Chalk=48, Copper=51, Brass=67, Iron=70, Enamel=73, Concrete=79, Sill=80, Lamp=81,
-            Vermilion=90, Pine=96, CastIron=99, Oak=109, Terra=113, Cream=121,
+            Burgundy=126, Vermilion=90, Pine=96, CastIron=99, Oak=109, Terra=113, Cream=121,
             Slate=139, ParkIron=159, Coping=161, Granite=163, Bark=166, Needles=167,
             Asphalt=105, WhitePaint=106, Amber=91, Cobalt=130,
             Cotton=110, Flax=111, Walnut=117, Chrome=118, Porcelain=120
@@ -143,7 +144,7 @@ namespace AnzuSurvey
                 {
                     const V L=Ends[I],H=Ends[(I+1)%8];
                     const V Tangent=(H-L).GetSafeNormal();
-                    const V N=V::CrossProduct(Tangent,Axis);
+                    const V N=V::CrossProduct(Axis,Tangent);
                     S.Add(A+L,N,Tangent,U,0.,Shade);
                     S.Add(B+L,N,Tangent,U,Length,Shade);
                     U+=(H-L).Size();
@@ -591,7 +592,7 @@ namespace AnzuSurvey
                         Room.Rail(Flax,Row-X*.085,Row+X*(I%5?.072:.038),.0024,.0009,Z,.71);
                     }
                 }
-                Teacup(Room,V(-.681,3.23,.792),1.);
+                Teacup(Room,V(-1.363,3.379,.792),1.);
             }
             else if (Model==104)
             {
@@ -1091,103 +1092,6 @@ namespace AnzuSurvey
             }
         }
 
-        void ParkLot(AAnzuDistrict* Map)
-        {
-            FJoinery Lot;
-            const V Base(-64.70,26.9,-.734);
-            Lot.Origin=Base;
-            auto P=[&](double D,double W,double H=0.){return Base-X*D+Y*W+Z*H;};
-            auto& Top=Lot.Sections.FindOrAdd(Asphalt);
-            for (const auto& Tex:{FVector2D(0,-8.48),FVector2D(0,8.48),FVector2D(20.91,8.48),FVector2D(20.91,-8.48)})
-                Top.Add(P(Tex.X,Tex.Y)-Base,Z,X,-Tex.X*.22,Tex.Y*.22,1.);
-            Top.Tri(0,1,2); Top.Tri(2,3,0);
-            for (int32 S:{-1,1})
-            {
-                Lot.Rail(Granite,P(.03,8.49*S,-.106),P(20.91,8.49*S,-.106),.39,.18,Y);
-                Lot.Rail(Granite,P(.026,3.62*S,-.083),P(.026,8.44*S,-.083),.235,.13,X);
-                const int32 Start=S<0?1:0;
-                for (int32 I=Start;I<=9;++I)
-                {
-                    const double D=.14+2.29*I;
-                    Lot.Rail(WhitePaint,P(D,S*3.24,.004),P(D,S*8.24,.004),.086,.009,Z);
-                    if (I==9) continue;
-                    for (double Side:{-.65,.65})
-                    {
-                        const V Stop=P(D+1.145+Side,S*7.39,.049);
-                        Lot.Rail(Granite,Stop-X*.275,Stop+X*.275,.098,.166,Y);
-                        Lot.Rail(Amber,Stop-X*.098-Y*S*.085,Stop+X*.098-Y*S*.085,.044,.009,Y);
-                    }
-                }
-                for (int32 K=0;K<=9;++K)
-                {
-                    const V Post=P(.19+K*2.28,8.48*S,.088);
-                    Lot.Pipe(ParkIron,Post,Post+Z*.68,.03,8,-1.,1.,true);
-                }
-                Lot.Pipe(ParkIron,P(.19,8.48*S,.714),P(20.71,8.48*S,.714),.032);
-                Lot.Pipe(ParkIron,P(.19,8.48*S,.337),P(20.71,8.48*S,.337),.019);
-            }
-            Lot.Rail(Granite,P(20.88,-8.46,-.105),P(20.88,8.46,-.105),.40,.17,X);
-            const V Sign=P(.49,-3.91,.0);
-            Lot.Pipe(ParkIron,Sign,Sign+Z*3.1,.064);
-            Lot.Rail(Cobalt,Sign+Z*2.37,Sign+Z*3.26,.88,.136,X);
-            for (int32 S:{-1,1})
-            {
-                const V Letter=Sign+X*(.076*S)+Z*2.81;
-                Lot.Rail(Enamel,Letter-Y*.17*S-Z*.293,Letter-Y*.17*S+Z*.297,.085,.016,X);
-                Lot.Rail(Enamel,Letter-Y*.18*S+Z*.258,Letter+Y*.047*S+Z*.258,.08,.016,X);
-                Lot.Rail(Enamel,Letter-Y*.18*S-Z*.027,Letter+Y*.047*S-Z*.027,.08,.016,X);
-                Lot.Bend(Enamel,11,.038,[&](double T)
-                {
-                    return Letter+Y*(S*(.047+.15*FMath::Sin(Pi*T)))+Z*(.115+.143*FMath::Cos(Pi*T));
-                });
-            }
-            const V Meter=P(1.15,-5.18);
-            Lot.Rail(Enamel,Meter,Meter+Z*1.71,.76,.65,X);
-            Lot.Rail(Cobalt,Meter+Z*1.71,Meter+Z*1.84,.83,.86,X);
-            Lot.Rail(ParkIron,Meter+Z*.92+Y*.338,Meter+Z*1.55+Y*.338,.57,.066,Y);
-            Lot.Rail(Lamp,Meter+Z*1.27+Y*.381,Meter+Z*1.45+Y*.381,.379,.025,Y);
-            for (int32 K=-1;K<=1;++K)
-            {
-                const V Key=Meter+X*(K*.124)+Y*.364+Z*1.11;
-                Lot.Pipe(K==0?Vermilion:Enamel,Key,Key+Y*.034,.039,9,-1.,1.,true);
-            }
-            for (int32 I=0;I<7;++I)
-            {
-                const V M=P(1.21+I*.96,0.,.006);
-                Lot.Rail(Amber,M-X*.26,M+X*.26,.086,.01,Z);
-            }
-            Lot.Place(Map,FTransform::Identity,214.);
-        }
-
-        void YamatePaving(AAnzuDistrict* Map,const FTransform& Frame)
-        {
-            for (int32 I=0;I<5;++I)
-            {
-                const double Start=-91.42+I*35.76;
-                FJoinery Walk;
-                Walk.Origin=V(-55.1,Start+17.88,-.738);
-                Paving(Walk,V(-55.876,Start,-.739),Y,X,35.76,1.599,4);
-                Walk.Place(Map,Frame,61.);
-            }
-        }
-
-        void Gate(AAnzuDistrict* Map,const FTransform& Entrance)
-        {
-            YamatePaving(Map,Entrance);
-            FJoinery Corner;
-            Corner.Origin=V(-59.4,11.,-.8);
-            Cover(Corner,V(-58.28,11.24,-.8));
-            Cover(Corner,V(-61.5,2.382,-.8));
-            for (double D:{1.02,7.063,14.957,21.691})
-            {
-                Drain(Corner,V(-56.205,D,-.796),Y);
-            }
-            for (double D:{2.31,17.29})
-            {
-                Drain(Corner,V(-62.611,D,-.796),Y);
-            }
-            Corner.Place(Map,Entrance,38.);
-        }
     }
 
     // The local X axis in FJoinery is the street tangent, Y is across the kerb.
@@ -1362,12 +1266,7 @@ namespace AnzuSurvey
                 Frame.SetTranslation(Resolve(Nodes,I).GetTranslation());
                 Slope(Map,Frame);
             }
-            else if (Name==TEXT("Park approach"))
-            {
-                Gate(Map,Resolve(Nodes,I));
-            }
         }
         Belvedere(Map);
-        ParkLot(Map);
     }
 }

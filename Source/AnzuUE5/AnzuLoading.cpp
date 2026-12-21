@@ -1,4 +1,5 @@
 #include "AnzuGameMode.h"
+#include "AnzuDistrict.h"
 #include "AnzuGuide.h"
 #include "AnzuData.h"
 #include "AnzuMenu.h"
@@ -23,7 +24,7 @@ struct FAnzuLoading
 
 namespace AnzuLoading
 {
-    TArray<FSoftObjectPath> RequestedAssets(const AnzuData::FObject& Scene,bool bTitle,bool bCape)
+    TArray<FSoftObjectPath> RequestedAssets(const AnzuData::FObject& Scene,bool bTitle,bool bCape,const AnzuData::FObject& Plan,int32 Quality)
     {
         TArray<FSoftObjectPath> Paths;
         if (bTitle)
@@ -41,9 +42,39 @@ namespace AnzuLoading
         // Follow the area's static LOD0 selection. Skinning consumes .anz directly.
         const auto& Meshes=Scene->GetArrayField(TEXT("meshes"));
         TSet<int32> Seen;
-        for (const auto& Item : Scene->GetArrayField(TEXT("nodes")))
+        auto Need=[&](int32 Id)
         {
-            const auto& N=Item->AsObject();
+            if (Id<0 || Seen.Contains(Id)) return;
+            Seen.Add(Id);
+            Paths.Emplace(AAnzuDistrict::ShapePath(Id));
+        };
+        const auto& Nodes=Scene->GetArrayField(TEXT("nodes"));
+        TBitArray<> Retired(false,Nodes.Num());
+        if (Plan)
+        {
+            for (const auto& Id:Plan->GetArrayField(TEXT("retire"))) Retired[int32(Id->AsNumber())]=true;
+            TSet<FString> Buildings;
+            for (const auto& Entry:Plan->GetArrayField(TEXT("groups")))
+            {
+                const auto& Group=Entry->AsObject();
+                const FString Key=Group->GetStringField(TEXT("asset"));
+                if (Key.IsNumeric()) Need(AnzuGraphics::TreeMesh(FCString::Atoi(*Key),Quality));
+                else Buildings.Add(Key);
+                for (const auto& Slot:Group->GetArrayField(TEXT("finish")))
+                {
+                    const FString Coat=Slot->AsString();
+                    if (!Coat.IsEmpty() && !Coat.IsNumeric()) Buildings.Add(TEXT("MI_Bluff_")+Coat);
+                }
+            }
+            for (const auto& Key:Buildings) Paths.Emplace(TEXT("/Game/Anzu/Architecture/")+Key+TEXT(".")+Key);
+            Paths.Emplace(TEXT("/Game/Anzu/Materials/M_YamateLeaf.M_YamateLeaf"));
+        }
+        for (int32 I=0;I<Nodes.Num();++I)
+        {
+            const auto& N=Nodes[I]->AsObject();
+            const int32 Parent=N->GetIntegerField(TEXT("parent"));
+            if (Parent>=0 && Retired[Parent]) Retired[I]=true;
+            if (Retired[I]) continue;
             const int32 Id=N->GetIntegerField(TEXT("mesh"));
             if (Id<0 || Seen.Contains(Id) || N->GetIntegerField(TEXT("lod"))>0) continue;
             const FString Group=N->GetStringField(TEXT("group"));
@@ -52,14 +83,7 @@ namespace AnzuLoading
             const bool City=Group==TEXT("Park") || Group==TEXT("Book") || Group==TEXT("Crane")
                 || Group==TEXT("Beret_Doll") || Group==TEXT("Ribbon_Doll");
             if (!(Shared || (bCape ? Coast : City)) || Meshes[Id]->AsObject()->GetBoolField(TEXT("skin"))) continue;
-            Seen.Add(Id);
-            const FString Name=AnzuData::MeshName(Id);
-            Paths.Emplace(TEXT("/Game/Anzu/Geometry/")+Name+TEXT(".")+Name);
-        }
-        if (!bCape)
-        {
-            for (int32 Id:{64,68,72,76,174})
-                Paths.Emplace(FString::Printf(TEXT("/Game/Anzu/Architecture/SM_Facade_%04d.SM_Facade_%04d"),Id,Id));
+            Need(Id);
         }
         return Paths;
     }
@@ -94,7 +118,9 @@ void AAnzuWalker::PumpLoading()
     {
         if (bTitle) Scene=AnzuData::Read(TEXT("scene.json"));
         else ApplyTracing();
-        auto Paths=AnzuLoading::RequestedAssets(Scene,bTitle,bCape);
+        PendingStreets.Reset();
+        if (!bTitle && !bCape) PendingStreets=AnzuData::Read(TEXT("Yamate.json"));
+        auto Paths=AnzuLoading::RequestedAssets(Scene,bTitle,bCape,PendingStreets,SceneQuality);
         Job.Assets=UAssetManager::GetStreamableManager().RequestAsyncLoad(MoveTemp(Paths));
         Menu->LoadingStage=bTitle ? TEXT("正在载入材质") : bCape ? TEXT("正在载入爪木崎") : TEXT("正在载入横滨山手");
         Job.Step=EStep::Stream;
@@ -160,6 +186,7 @@ void AAnzuWalker::PumpLoading()
         FrameSampleStart=0.;
         FrameSampleCount=RealtimeFPS=0;
         Menu->LoadingFraction=-1.f;
+        PendingStreets.Reset();
         Loading.Reset();
         return;
     }

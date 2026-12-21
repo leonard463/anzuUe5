@@ -43,7 +43,7 @@ namespace AnzuHedges
             Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
             Mesh->SetGenerateOverlapEvents(false);
             Mesh->SetCanEverAffectNavigation(false);
-            Mesh->SetCastShadow(Distance==0.f);
+            Mesh->SetCastShadow(Distance==0.f || Distance>=14000.f);
             if (Distance>0.f)
             {
                 Mesh->SetCullDistance(Distance);
@@ -87,7 +87,7 @@ namespace AnzuHedges
             const double Wave=FMath::Sin(Local.Y*.067+Local.X*.024+Phase)+
                 .65*FMath::Sin(Local.X*.139-Local.Z*.091+Phase*.49)+
                 .55*FMath::Sin(Local.Y*.25+Local.Z*.18-Phase);
-            const double Radius=17.+Wave*1.65;
+            const double Radius=17.+Wave*2.56;
             const FVector LocalPoint=Core+Normal*Radius+FVector(0.,0.,45.);
             const double Shade=.55+.0035*LocalPoint.Z+.06*Wave;
             return {Frame.TransformPosition(LocalPoint)-Origin,Frame.TransformVectorNoScale(Normal),Shade};
@@ -165,7 +165,7 @@ namespace AnzuHedges
                     if (!I || !J) { continue; }
                     Canopy.Quad(Index,X+1);
                     if (Center.Z<0. || Surface.Position.Z<Frame.GetLocation().Z-Origin.Z+4.) { continue; }
-                    const int32 Count=bNear?5:(bLoose?3:1);
+                    const int32 Count=bNear?3:(bLoose?3:1);
                     for (int32 K=0;K<Count;++K)
                     {
                         const auto Leaf=Sample(P-U*(18.*Seed.FRand())-V*(18.*Seed.FRand()));
@@ -196,10 +196,12 @@ namespace AnzuHedges
     void Gardens(AAnzuDistrict* Map,const TArray<FTransform>& Plants,bool bLoose)
     {
         auto* Core=UMaterialInstanceDynamic::Create(Map->MaterialAt(154),Map);
-        Core->SetVectorParameterValue(TEXT("Tint"),bLoose?FLinearColor(.16f,.36f,.089f):FLinearColor(.14f,.285f,.091f));
+        Core->SetVectorParameterValue(TEXT("Tint"),bLoose?FLinearColor(.073f,.148f,.039f):FLinearColor(.058f,.122f,.032f));
         Core->SetScalarParameterValue(TEXT("Relief"),.35f);
         auto* Branch=UMaterialInstanceDynamic::Create(Map->MaterialAt(180),Map);
-        Branch->SetVectorParameterValue(TEXT("Tint"),FLinearColor(.61f,.81f,.49f));
+        Branch->SetVectorParameterValue(TEXT("Tint"),FLinearColor(.36f,.58f,.31f));
+        auto* Shoots=UMaterialInstanceDynamic::Create(Map->MaterialAt(168),Map);
+        Shoots->SetVectorParameterValue(TEXT("Tint"),FLinearColor(.57f,.96f,.45f));
         TMap<FIntPoint,FBed> Blocks;
         for (const auto& Frame:Plants)
         {
@@ -211,14 +213,17 @@ namespace AnzuHedges
                 Bed.Seed.Initialize(int32(GetTypeHash(Cell)));
                 Bed.Origin=P;
             }
-            Bed.bLoose=bLoose;
-            Bed.Plant(Frame,false);
+            Bed.bLoose=bLoose || (Bed.Seed.FRand()<.19f);
+            FTransform Plant=Frame;
+            Plant.SetScale3D(Frame.GetScale3D()*FVector(1.,1.,Bed.Seed.FRandRange(.87f,1.11f)));
+            Bed.Plant(Plant,true);
         }
         for (auto& Block:Blocks)
         {
             auto& Bed=Block.Value;
             Bed.Canopy.Publish(Map,Bed.Origin,Core,14300.f);
-            Bed.Branches.Publish(Map,Bed.Origin,Branch,3420.f);
+            Bed.Branches.Publish(Map,Bed.Origin,Branch,4930.f);
+            Bed.Leaves.Publish(Map,Bed.Origin,Shoots,2740.f);
         }
     }
 
@@ -270,7 +275,6 @@ namespace AnzuHedges
     void Dress(AAnzuDistrict* Map,const TSharedPtr<FJsonObject>& Scene)
     {
         const auto& Models=Scene->GetArrayField(TEXT("meshes"));
-        CrownEdges(Map,Models);
         const int32 Model=Models.IndexOfByPredicate([](const auto& Item)
         {
             return Item->AsObject()->GetStringField(TEXT("label"))==TEXT("SM_ClippedHedge_L0");
@@ -292,8 +296,8 @@ namespace AnzuHedges
             Material->SetScalarParameterValue(TEXT("Relief"),.39f);
             return Material;
         };
-        auto* Core=Finish(TEXT("M_Boxwood"),FLinearColor(.093f,.264f,.118f));
-        auto* Branches=Finish(TEXT("Bay shrubs"),FLinearColor(.45f,.84f,.51f));
+        auto* Core=Finish(TEXT("M_Boxwood"),FLinearColor(.045f,.108f,.041f));
+        auto* Branches=Finish(TEXT("Bay shrubs"),FLinearColor(.385f,.58f,.29f));
         auto* Leaves=Finish(TEXT("Fern-shrub_04-shrub_04"),FLinearColor(.56f,1.04f,.59f));
         TMap<FIntPoint,TArray<FTransform>> Blocks;
         for (int32 I=0;I<Old->GetInstanceCount();++I)

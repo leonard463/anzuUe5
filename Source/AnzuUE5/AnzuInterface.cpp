@@ -1,4 +1,5 @@
 #include "AnzuGameMode.h"
+#include "AnzuVending.h"
 #include "AnzuPair.h"
 #include "AnzuMenu.h"
 #include "AnzuMedia.h"
@@ -106,28 +107,34 @@ FString AAnzuWalker::Nearby() const
 {
     if (bRiding || bPhoto || ClimbAge>=0 || Passing>=0 || Effects->bReady) return {};
     const FVector P=Feet();
+    if (Vending && Vending->Active()) return {};
+    const FString UseKey=Menu->Key(EKeys::F).GetDisplayName().ToString();
+    if (Vending && !Rest->Active() && GetCharacterMovement()->IsMovingOnGround() && Changing<0 && Slide<0 &&
+        Effects->Swing<0 && Effects->Change<0 && Vending->Find(P)!=INDEX_NONE)
+        return UseKey+(bAnri?TEXT("  购买饮料"):TEXT("  横踢售货机"));
     const double RoomX=(P.X+7086.25)/112.,RoomDepth=(-30900.-P.Y)/112.;
     if (!bSeaside && FMath::Abs(P.Z+645.)<65. && RoomX>5.22 && RoomX<10.34 && RoomDepth>.1 && RoomDepth<2.06)
     {
         const auto Key=[this](FKey K){ return Menu->Key(K).GetDisplayName().ToString(); };
-        FString Hint=Rest->Activity()==TEXT("mirror")?Key(EKeys::E)+TEXT(" 转身   ")+Key(EKeys::U)+TEXT(" 离开"):
-            Rest->BesideFixture(P)?Key(EKeys::U)+TEXT(" 照镜子"):FString(TEXT("更衣室"));
+        if (Rest->MirrorDancing()) return Key(EKeys::E)+TEXT("  转身    ")+UseKey+TEXT("  离开");
+        FString Hint=Rest->Activity()==TEXT("mirror")?Key(EKeys::E)+TEXT(" 转身   ")+UseKey+TEXT(" 离开"):
+            Rest->BesideFixture(P)?UseKey+TEXT(" 照镜子"):FString(TEXT("更衣室"));
         Hint+=TEXT("    ")+Key(EKeys::T)+TEXT("  换装");
         return Hint+TEXT("    ")+Key(EKeys::G)+TEXT("  鞋子");
     }
-    if (Rest->Active() || Rest->BesideFixture(P)) return Rest->Hint(P);
+    if (Rest->Active() || Rest->BesideFixture(P)) return Rest->Hint(P,UseKey);
     if (Cabinet)
     {
         FVector L=Map->MachineRoot()->GetComponentTransform().InverseTransformPosition(P);
-        if (FMath::Abs(L.Y)<112 && L.X> -216 && L.X< -44 && FMath::Abs(L.Z)<52) return TEXT("U  夹娃娃机");
+        if (FMath::Abs(L.Y)<112 && L.X> -216 && L.X< -44 && FMath::Abs(L.Z)<52) return UseKey+TEXT("  夹娃娃机");
     }
     FString Door=Map->DoorHint(P);
-    if (!Door.IsEmpty()) return TEXT("U  ")+Door;
-    if (FVector::Dist2D(P,bSeaside?FVector(2600,-435,0):FVector(-4820,-815,68))<312) return bSeaside?TEXT("U  返回公园"):TEXT("U  前往爪木崎");
-    if (bSeaside && FVector::Dist2D(P,FVector(16000,0,648))<290 && P.X>15900) return P.Z>1500?TEXT("U  下塔"):TEXT("U  攀登灯塔");
+    if (!Door.IsEmpty()) return UseKey+TEXT("  ")+Door;
+    if (FVector::Dist2D(P,bSeaside?FVector(2600,-435,0):FVector(-4820,-815,68))<312) return bSeaside?UseKey+TEXT("  返回公园"):UseKey+TEXT("  前往爪木崎");
+    if (bSeaside && FVector::Dist2D(P,FVector(16000,0,648))<290 && P.X>15900) return P.Z>1500?UseKey+TEXT("  下塔"):UseKey+TEXT("  攀登灯塔");
     if (ByPool()) return TEXT("N  投币许愿");
     if (!bSeaside && FVector::Dist2D(P,FVector(1572,-2052,43))<370) return TEXT("Z  查看海报");
-    return Rest->Hint(P);
+    return Rest->Hint(P,UseKey);
 }
 
 void AAnzuWalker::RenderHUD(AHUD* HUD,float W,float H)
@@ -158,6 +165,7 @@ void AAnzuWalker::RenderHUD(AHUD* HUD,float W,float H)
             }
         }
     };
+    if (Climate.Crossing()) return;
     if (Passing>=0)
     {
         if (!PassageArt)
@@ -211,7 +219,7 @@ void AAnzuWalker::RenderHUD(AHUD* HUD,float W,float H)
         Label(FString::Printf(TEXT("贝雷帽 × %d     蝴蝶结 × %d"),Cabinet->Awards[0],Cabinet->Awards[1]),W-166*S,96*S,.85f,Milk);
         return;
     }
-    if (QualityNotice>0) Label(Detail==0?TEXT("High"):Detail==1?TEXT("Ultra"):TEXT("Cinematic"),W/2,65*S,1,Milk);
+    if (QualityNotice>0) Label(AnzuGraphics::Names[AnzuGraphics::Safe(Detail)],W/2,65*S,1,Milk);
     if (bPhoto)
     {
         if (bGrid)

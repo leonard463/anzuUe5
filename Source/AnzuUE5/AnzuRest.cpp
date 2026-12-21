@@ -15,6 +15,8 @@ namespace AnzuRooms
 
     void ChairCollision(USceneComponent* Seat,bool bSolid)
     {
+        if (auto* Shape=Cast<UPrimitiveComponent>(Seat))
+            Shape->SetCollisionEnabled(bSolid?ECollisionEnabled::QueryAndPhysics:ECollisionEnabled::NoCollision);
         for (USceneComponent* Part:Seat->GetAttachChildren())
         {
             if (auto* Shape=Cast<UPrimitiveComponent>(Part); Shape && !Shape->IsVisible())
@@ -38,7 +40,6 @@ void FAnzuRest::Initialize(AAnzuDistrict* District,USceneComponent* Body,bool bS
 
 void FAnzuRest::Save(const TSharedPtr<FJsonObject>& Object) const
 {
-    Object->SetNumberField(TEXT("album"),Album);
     Object->SetBoolField(TEXT("towerOpen"),Map->TowerOpen());
 }
 
@@ -46,7 +47,6 @@ void FAnzuRest::Load(const TSharedPtr<FJsonObject>& Object)
 {
     if (Active()) { Finish(); }
     bool bOpened=false;
-    Object->TryGetNumberField(TEXT("album"),Album);
     Object->TryGetBoolField(TEXT("towerOpen"),bOpened);
     Map->SetTowerOpen(bOpened);
 }
@@ -55,7 +55,7 @@ FAnzuRest::FSpot FAnzuRest::FindSpot(FName Key,FVector P) const
 {
     using namespace AnzuRooms;
     const FVector Forward=FVector::ForwardVector,Right=FVector::RightVector;
-    const bool bUse=Key==TEXT("U"),bLie=Key==TEXT("Y"),bSpace=Key==TEXT("Space") || Key==TEXT("SpaceBar");
+    const bool bUse=Key==TEXT("F"),bLie=Key==TEXT("Y"),bSpace=Key==TEXT("Space") || Key==TEXT("SpaceBar");
     auto Gap=[P](FVector Target){ return FVector::Dist2D(P,Target); };
     auto SeatPoint=[](FVector Target,FVector Facing,bool bLay)
     {
@@ -78,6 +78,31 @@ FAnzuRest::FSpot FAnzuRest::FindSpot(FName Key,FVector P) const
     {
         if (bUse && Gap(World(0,0,30))<215) { return {TEXT("doll"),P,Forward,NAME_None,false,TEXT("放上娃娃")}; }
         return {};
+    }
+    FSpot Outside;
+    double Rank=151.;
+    for (const FTransform& Frame:Map->ParkSeats)
+    {
+        const FVector C=Frame.GetLocation();
+        const FVector Out=Frame.GetUnitAxis(EAxis::X),Along=Frame.GetUnitAxis(EAxis::Y);
+        const FVector Offset=P-C;
+        if (FMath::Abs(Offset.Z+44.)>68. || Offset.Dot(Out)<-62.) { continue; }
+        const double U=FMath::Clamp(Offset.Dot(Along),-58.,58.);
+        const double D=Gap(C+U*Along);
+        if (D>=Rank) { continue; }
+        Rank=D;
+        Outside=SeatPoint(C+(bLie?0.:U)*Along,Out,bLie);
+        Outside.LongSeat=true;
+        Outside.Lip=33.f;
+        Outside.Detour=139.-(bLie?0.:FMath::Abs(U));
+    }
+    if (Rank<151.) { return Outside; }
+    for (int32 I=0;I<=8;I+=2)
+    {
+        const double A=(-6.79+I*4.15)/31.;
+        const FVector B=World(-33.08+31.*FMath::Cos(A),.446,31.*FMath::Sin(A));
+        const FVector Face=(P-B).GetSafeNormal2D();
+        if (Gap(B)<176. && FMath::Abs(P.Z)<54.) { return SeatPoint(B+Face*70.,Face,bLie); }
     }
     if (P.Y< -29700.)
     {
@@ -136,12 +161,32 @@ FAnzuRest::FSpot FAnzuRest::FindSpot(FName Key,FVector P) const
             if (Z<6.39 && X> -5 && X<6.)
             {
                 Cushion(At(4.51,4.893,2.319),-Forward,0.);
-                for (int Side:{-1,1}) Cushion(At(-1.311+Side*1.26,4.893,3.064),-Forward*Side,0.);
+                Cushion(At(-2.571,4.893,3.064),Forward,0.);
+                const FVector Study=At(-.051,4.8625,3.064);
+                if (X>-.65 && !bLie && Gap(Study)<157.)
+                {
+                    if (bUse && bReader)
+                    {
+                        FSpot S=SeatPoint(Study,-Forward,false);
+                        S.Type=TEXT("study");
+                        S.Chair=TEXT("Seat Study");
+                        S.Label=TEXT("坐下学习");
+                        S.Lip=23.f;
+                        S.Detour=72.;
+                        return S;
+                    }
+                    Cushion(Study,-Forward,0.,TEXT("Seat Study"));
+                }
             }
         }
         if (FMath::Abs(P.Z+645)<94)
         {
 
+            // Stand on the kitchen side of the counter. Never trigger across
+            // the service wall or through the dining room doorway.
+            if (bUse && !bReader && X> -14.04 && X< -12.22 && Z>2.13 && Z<4.84 &&
+                Gap(At(-13.624,0.,3.47))<161.)
+                return {TEXT("crepe"),At(-13.621,.022,3.47),-Forward,NAME_None,false,TEXT("制作可丽饼")};
             if (bUse && X>7.72 && X<10.32 && Z>.12 && Z<1.92)
                 return {TEXT("mirror"),At(9.02,.033,1.021),Forward,NAME_None,false,TEXT("照镜子")};
             if (X> -9.72 && X< -1.8 && Z>6.3 && Z<14.)
@@ -155,6 +200,7 @@ FAnzuRest::FSpot FAnzuRest::FindSpot(FName Key,FVector P) const
             }
             for (int Side:{-1,1})
             {
+                if (X>6. && Z>8.16 && Z<14.) Cushion(At(8.43,.5125,10.725+Side*1.086),Right*Side,0.);
                 if (X> -1.8 && Z>8.16 && Z<14.) Cushion(At(3.32,.539,10.91+Side*1.328),Right*Side,94.);
                 if (X> -9.72 && X< -1.8 && Z>0 && Z<6.1) Cushion(At(-5.624,.539,3.107+Side*1.328),Right*Side,94.);
             }
@@ -170,7 +216,7 @@ FAnzuRest::FSpot FAnzuRest::FindSpot(FName Key,FVector P) const
         {
             return {TEXT("pray"),P,-Forward,NAME_None,false,TEXT("祈祷")};
         }
-        if (Gap(World(-27.6,-.8,-33))<470 && (Album&7)==7)
+        if (Gap(World(-27.6,-.8,-33))<470)
         {
             return {TEXT("read"),P,Forward,NAME_None,false,TEXT("读绘本")};
         }
@@ -185,15 +231,6 @@ FAnzuRest::FSpot FAnzuRest::FindSpot(FName Key,FVector P) const
     if (FMath::Abs(Gap(Pool)-1179)<153 && N.Y<.3 && !(N.X<-.9 && FMath::Abs(P.Y+1680)<260))
     {
         return SeatPoint(Pool+N*1179.+FVector(0,0,74.35),-N,bLie);
-    }
-    const FVector Woodland=World(-24.93,-.4,-27.7);
-    if (Gap(Woodland)<200.) { return SeatPoint(Woodland,Right,bLie); }
-    for (int32 I=0;I<=8;I+=2)
-    {
-        const double A=(-6.79+I*4.15)/31.;
-        const FVector B=World(-33.08+31.*FMath::Cos(A),.446,31.*FMath::Sin(A));
-        const FVector Face=(P-B).GetSafeNormal2D();
-        if (Gap(B)<197.) { return SeatPoint(B+Face*70.,Face,bLie); }
     }
     FSpot Choir;
     double PewDistance=113.;
@@ -216,15 +253,18 @@ FAnzuRest::FSpot FAnzuRest::FindSpot(FName Key,FVector P) const
     return Choir;
 }
 
-FString FAnzuRest::Hint(FVector Feet) const
+FString FAnzuRest::Hint(FVector Feet,const FString& KeyText) const
 {
     if (bRising) { return {}; }
-    if (Active()) { return TEXT("U  结束互动"); }
+    if (Action==TEXT("study")) return KeyText+TEXT("  放下笔起身");
+    if (Action==TEXT("crepe")) return KeyText+(HomeAge>=10.65f?TEXT("  可丽饼已装盘，离开"):TEXT("  结束烹饪"));
+    if (Active()) { return KeyText+TEXT("  结束互动"); }
+    const auto Visit=FindSpot(TEXT("F"),Feet);
+    if (Visit.Type==TEXT("study") || Visit.Type==TEXT("crepe")) return KeyText+TEXT("  ")+Visit.Label;
     const FSpot Near=FindSpot(TEXT("Y"),Feet);
     if (Near.Compact || Near.LongSeat)
-        return Near.Compact?TEXT("U / B  坐下   Y  靠躺"):TEXT("U / B  坐下   Y  躺下");
-    const auto Visit=FindSpot(TEXT("U"),Feet);
-    if (!Visit.Type.IsNone()) { return FString(TEXT("U  "))+Visit.Label; }
+        return KeyText+(Near.Compact?TEXT(" / B  坐下   Y  靠躺"):TEXT(" / B  坐下   Y  躺下"));
+    if (!Visit.Type.IsNone()) { return KeyText+TEXT("  ")+Visit.Label; }
     const auto Spot=FindSpot(TEXT("B"),Feet);
     if (Spot.Type.IsNone()) { return {}; }
     if (Spot.bRail) { return TEXT("空格  坐上栏杆"); }
@@ -238,7 +278,7 @@ bool FAnzuRest::Use(FName Key,FVector Feet,float Heading)
     {
         if (Key==TEXT("P") && Action!=TEXT("push")) { Next=TEXT("P"); }
         if ((Key==TEXT("Y") && Action==TEXT("sit")) || (Key==TEXT("B") && Action==TEXT("lie"))) { Next=Key; }
-        if (Key==TEXT("U") && Action==TEXT("sit") && Feet.X< -7083 && FMath::Abs(Feet.Y+1680)<460.) { Next=Key; }
+        if (Key==TEXT("F") && Action==TEXT("sit") && Feet.X< -7083 && FMath::Abs(Feet.Y+1680)<460.) { Next=Key; }
         Leave();
         return true;
     }
@@ -254,12 +294,12 @@ bool FAnzuRest::Use(FName Key,FVector Feet,float Heading)
     }
     bCompact=Spot.Compact;
     bMattress=!Spot.Pillow.IsZero();
-    bSeatMotion=!Spot.bRail && (Spot.Type==TEXT("sit") || Spot.Type==TEXT("lie"));
+    bSeatMotion=!Spot.bRail && (Spot.Type==TEXT("sit") || Spot.Type==TEXT("study") || Spot.Type==TEXT("lie"));
     bAround=false;
     Lip=Spot.Lip;
     PathTime=ApproachTime=0;
     Action=Spot.Type;
-    Age=Phase=ToyReach=0.f;
+    Age=Phase=ToyReach=HomeAge=0.f;
     NextToy=4.f;
     bWineChecked=false;
     EndDrink();
@@ -292,23 +332,33 @@ bool FAnzuRest::Use(FName Key,FVector Feet,float Heading)
     {
         Edge+=Spot.Face*4.;
     }
+    if (Working()) PrepareHome();
+    if (Action==TEXT("study")) Duration=.89f;
+    if (Action==TEXT("crepe"))
+    {
+        Place=Spot.Surface;
+        Duration=FMath::Clamp(float(FVector::Dist2D(Start,Place)/176.),.48f,1.02f);
+    }
     if (Action==TEXT("bath")) { Place=Spot.Surface; }
     if (Action==TEXT("mirror"))
     {
         Place=Spot.Surface;
-        MirrorAngle=MirrorGoal=0.f;
+        MirrorBlend=MirrorAngle=MirrorGoal=0.f;
         Duration=.72f;
     }
     if (!Spot.Chair.IsNone())
     {
         Edge+=Spot.Face*7.5;
         Chair=Map->Furnishing(Spot.Chair);
-        ChairHome=Chair->GetComponentTransform();
-        AnzuRooms::ChairCollision(Chair.Get(),false);
+        if (Chair.IsValid())
+        {
+            ChairHome=Chair->GetComponentTransform();
+            AnzuRooms::ChairCollision(Chair.Get(),false);
+        }
     }
     if (bSeatMotion)
     {
-        if (Action==TEXT("sit") || bCompact) Edge+=Spot.Face*FMath::Max(0.f,Lip-23.f);
+        if (Action==TEXT("sit") || Action==TEXT("study") || bCompact) Edge+=Spot.Face*FMath::Max(0.f,Lip-23.f);
         SurfaceZ=Spot.Surface.Z;
         FloorZ=Start.Z-2.15;
         const float FloorGuess=bMattress?71.f:(!Spot.Chair.IsNone() || Spot.Compact?57.f:48.f);
@@ -318,15 +368,16 @@ bool FAnzuRest::Use(FName Key,FVector Feet,float Heading)
         if (Figure->GetWorld()->LineTraceSingleByChannel(FloorHit,Probe,Probe-FVector(0,0,42.),ECC_Visibility,
             FCollisionQueryParams(SCENE_QUERY_STAT(AnzuSeatFloor),false,Figure->GetOwner())) && FloorHit.ImpactNormal.Z>.71)
             FloorZ=FloorHit.ImpactPoint.Z;
+        if (Spot.Chair==TEXT("Seat Study")) FloorZ=AnzuRooms::At(0.,4.347,0.).Z;
         const FVector Face=Spot.Face,Across=Seat.GetRightVector();
         double Side=(Start-Edge).Dot(Across)>=0.?1.:-1.;
-        if (Chair.IsValid() && FMath::Abs((Start-Edge).Dot(Across))<17.)
+        if (Chair.IsValid() && Spot.Chair!=TEXT("Seat Study") && FMath::Abs((Start-Edge).Dot(Across))<17.)
         {
             if (Place.X> -7616) Side=Across.X;
             if (Place.X< -7840) Side=-Across.X;
         }
         const double Back=(Start-Edge).Dot(Face);
-        Clearance=Chair.IsValid()?66.f:0.f;
+        Clearance=Chair.IsValid()?(Spot.Chair==TEXT("Seat Study")?45.f:66.f):0.f;
         Landing=Edge+Face*(48.-Clearance);
         Landing.Z=Start.Z;
         if (bMattress && (Start-Spot.Surface).Dot(Spot.Pillow)<-104. && FMath::Abs((Start-Spot.Surface).Dot(Face))<112.)
@@ -374,12 +425,14 @@ void FAnzuRest::EndForTravel()
 
 void FAnzuRest::SuspendProps(bool bSuspend)
 {
+    if (Working()) ShowHome(!bSuspend);
     if (Toy.IsValid() && ToyAge>=0.f) Toy->SetVisibility(!bSuspend,true);
     if (Pages.IsValid() && (Action==TEXT("read") || Action==TEXT("grass"))) Pages->SetVisibility(!bSuspend,true);
 }
 
 void FAnzuRest::Finish()
 {
+    if (Working()) EndHome();
     EndDrink();
     if (Chair.IsValid())
     {
@@ -463,6 +516,14 @@ void FAnzuRest::Approach(float& Heading)
     FVector Root=Start;
     FQuat Q=Initial;
     if (Action==TEXT("bath")) { Root=Place; Q=FQuat::Identity; }
+    else if (Action==TEXT("crepe"))
+    {
+        const float T=Step(Phase,0.f,Duration);
+        Root=FMath::Lerp(Start,Place,T);
+        Q=FQuat::Slerp(Initial,Seat,Step(Phase,0.f,Duration*.84f));
+        const float Shift=Step(HomeAge,6.8f,7.98f)*(1.f-Step(HomeAge,10.61f,11.62f));
+        Root.Y-=29.*Shift*T;
+    }
     else if (Action==TEXT("mirror"))
     {
         const float T=Step(Phase,0.f,Duration);
@@ -574,7 +635,17 @@ bool FAnzuRest::Tick(float Dt,bool bPhoto,bool bUniform,bool bNoShoes,FAnzuRig& 
         Blush=AnzuRooms::Step(WineAge,3.65f,5.2f)*(1.f-AnzuRooms::Step(WineAge,8.12f,9.6f));
         if (!bOfficeSit || WineAge>=9.6f) EndDrink();
     }
-    if (Action==TEXT("mirror")) MirrorAngle=FMath::FInterpConstantTo(MirrorAngle,MirrorGoal,Dt,174.f);
+    if (Action==TEXT("mirror"))
+    {
+        // Holding the initial front view reveals one short routine. E keeps
+        // its usual quarter-turn, even if pressed part way through.
+        if (!bRising && Phase>=Duration && MirrorGoal==0.f)
+            HomeAge=FMath::Min(HomeAge+Dt,15.f);
+        const bool bPerform=MirrorGoal==0.f && !bRising && HomeAge>1.4f && HomeAge<14.1f;
+        MirrorBlend=FMath::FInterpConstantTo(MirrorBlend,bPerform?1.f:0.f,Dt,bPerform?3.6f:5.6f);
+        if (MirrorBlend<.01f) MirrorAngle=FMath::FInterpConstantTo(MirrorAngle,MirrorGoal,Dt,174.f);
+    }
+    if (Working() && !bRising && Phase>=Duration) HomeAge+=Dt;
     Approach(Heading);
     if (Action==TEXT("read") || Action==TEXT("grass")) { Book(Rig.bAnri); }
     if (Action==TEXT("bath"))
@@ -584,6 +655,8 @@ bool FAnzuRest::Tick(float Dt,bool bPhoto,bool bUniform,bool bNoShoes,FAnzuRig& 
     }
     FName Name=Action==TEXT("mirror")?FName(TEXT("idle")):Action;
     if (Action==TEXT("bath") || Action==TEXT("wc") || bCompact) { Name=TEXT("sit"); }
+    if (Action==TEXT("study")) Name=TEXT("sit");
+    if (Action==TEXT("crepe")) Name=TEXT("idle");
     if (Action==TEXT("sit") && bRail && !Rig.bAnri && Age<4.78f) { Name=TEXT("hug"); }
     bBare=bNoShoes;
     Rig.Furniture=this;
@@ -596,8 +669,8 @@ bool FAnzuRest::Tick(float Dt,bool bPhoto,bool bUniform,bool bNoShoes,FAnzuRig& 
 bool FAnzuRest::BesideFixture(FVector Feet) const
 {
     if (bCape || Feet.Y> -29700) return false;
-    const auto Fixture=FindSpot(TEXT("U"),Feet);
-    if (Fixture.Type==TEXT("mirror")) return true;
+    const auto Fixture=FindSpot(TEXT("F"),Feet);
+    if (Fixture.Type==TEXT("mirror") || Fixture.Type==TEXT("crepe") || Fixture.Type==TEXT("study")) return true;
     if (Fixture.Type==TEXT("wc")) return FVector::Dist2D(Fixture.Surface,Feet)<133;
     if (Fixture.Type==TEXT("bath")) return FVector::Dist2D(Fixture.Surface,Feet)<137;
     return false;

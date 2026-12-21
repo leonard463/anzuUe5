@@ -1,4 +1,5 @@
 #include "AnzuGameMode.h"
+#include "AnzuVending.h"
 #include "AnzuDistrict.h"
 #include "AnzuEffects.h"
 #include "AnzuMenu.h"
@@ -15,6 +16,279 @@
 #include "Misc/Paths.h"
 #include "ProceduralMeshComponent.h"
 #include "UnrealClient.h"
+
+#if !UE_BUILD_SHIPPING
+int32 FAnzuRig::CheckSkirt(int32 Pass,int32 Frame) const
+{
+    struct FTriangle
+    {
+        FVector P[3];
+        FBox Bounds;
+        FVector Rest;
+    };
+    auto Triangles=[&](bool bLeg,auto Visit)
+    {
+        for (int32 Id=0;Id<Pieces.Num();++Id)
+        {
+            const auto& Piece=Pieces[Id];
+            const int32 Tag=Piece.Tag;
+            const bool bMatch=bLeg?(Tag==1 || Tag==12 || Tag==25):(Tag==8 || Tag==10 || Tag==15 || Tag==23 || Tag==21);
+            if (!bMatch || !Body->IsMeshSectionVisible(Id)) { continue; }
+            const auto* Section=Body->GetProcMeshSection(Id);
+            const auto& Index=Section->ProcIndexBuffer;
+            for (int32 I=0;I+2<Index.Num();I+=3)
+            {
+                FTriangle Tri;
+                Tri.Bounds.Init();
+                Tri.Rest=FVector::ZeroVector;
+                for (int32 J=0;J<3;++J)
+                {
+                    const int32 Row=Index[I+J];
+                    Tri.P[J]=Section->ProcVertexBuffer[Row].Position;
+                    Tri.Bounds+=Tri.P[J];
+                    Tri.Rest+=Piece.Shape.Vertices[Piece.Original(Row)].Position()/3.;
+                }
+                const bool bForearm=Tri.Rest.Z>87. && FMath::Abs(Tri.Rest.Y)>30. && FMath::Abs(Tri.Rest.Y)<39.f;
+                if (bLeg?((Tri.Rest.Z<86. && Tri.Rest.Z>14.) || bForearm):(((Tag==21 || Tag==8) && bForearm) || (Tag!=21 && Tri.Rest.Z<98.)))
+                {
+                    Visit(Tri);
+                }
+            }
+        }
+    };
+    auto Cells=[](const FBox& Box,auto Visit)
+    {
+        auto Cell=[](FVector P) { return FIntVector(FMath::FloorToInt(P.X/5.),FMath::FloorToInt(P.Y/5.),FMath::FloorToInt(P.Z/5.)); };
+        const FIntVector Min=Cell(Box.Min),Max=Cell(Box.Max);
+        for (int32 Z=Min.Z;Z<=Max.Z;++Z)
+        {
+            for (int32 Y=Min.Y;Y<=Max.Y;++Y)
+            {
+                for (int32 X=Min.X;X<=Max.X;++X)
+                {
+                    if (Visit(FIntVector(X,Y,Z))) { return; }
+                }
+            }
+        }
+    };
+    TArray<FTriangle> Skin;
+    TMap<FIntVector,TArray<int32>> Grid;
+    Triangles(true,[&](const FTriangle& T)
+    {
+        const int32 Id=Skin.Add(T);
+        Cells(T.Bounds,[&](FIntVector Key){ Grid.FindOrAdd(Key).Add(Id); return false; });
+    });
+    auto Cuts=[](const FTriangle& A,const FTriangle& B)
+    {
+        FVector Hit,Normal;
+        for (int32 J=0;J<3;++J)
+        {
+            if (FMath::SegmentTriangleIntersection(A.P[J],A.P[(J+1)%3],B.P[0],B.P[1],B.P[2],Hit,Normal))
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+    int32 Count=0;
+    FBox Legs(ForceInit),Dress(ForceInit);
+    Triangles(false,[&](const FTriangle& T)
+    {
+        Cells(T.Bounds,[&](FIntVector Key)
+        {
+            if (const auto* Bucket=Grid.Find(Key))
+            {
+                for (int32 Id:*Bucket)
+                {
+                    const auto& Other=Skin[Id];
+                    if (T.Bounds.Intersect(Other.Bounds) && (Cuts(T,Other) || Cuts(Other,T)))
+                    {
+                        ++Count;
+                        Legs+=Other.Rest;
+                        Dress+=T.Rest;
+                        return true;
+                    }
+                }
+            }
+            return false;
+        });
+    });
+    if (Count)
+    {
+        UE_LOG(LogTemp,Warning,TEXT("Hem %d %d n=%d legs %s / %s skirt %s / %s"),Pass,Frame,Count,*Legs.Min.ToString(),*Legs.Max.ToString(),*Dress.Min.ToString(),*Dress.Max.ToString());
+    }
+    return Count;
+}
+#endif
+
+void AAnzuWalker::VendingReview(int32 Step)
+{
+#if !UE_BUILD_SHIPPING
+    static int32 Hero=0;
+    static int32 Failed=0;
+    static int32 Count=0;
+    auto Test=[&](bool Good,const TCHAR* Label)
+    {
+        Count++;
+        if (!Good) { ++Failed; UE_LOG(LogTemp,Warning,TEXT("Vend FAIL %s step %d"),Label,Step); }
+    };
+    auto CheckKick=[&](const FTransform& Base,int32 Index,bool bImpact,bool bStraight=true)
+    {
+        const FVector Hip=Base.InverseTransformPosition(Rig->JointWorld(9).GetLocation());
+        const FVector Knee=Base.InverseTransformPosition(Rig->JointWorld(10).GetLocation());
+        const FVector Foot=Base.InverseTransformPosition(Rig->JointWorld(11).GetLocation());
+        const FVector A=Hip-Knee,B=Foot-Knee;
+        const double Angle=FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(A.GetSafeNormal().Dot(B.GetSafeNormal()),-1.,1.)));
+        const double Bow=FVector::CrossProduct(Knee-Hip,(Foot-Hip).GetSafeNormal()).Size();
+        const FTransform BodySpace=Figure->GetComponentTransform().GetRelativeTransform(Base);
+        const FVector Ankle=BodySpace.InverseTransformPosition(Foot);
+        double Gap=100.;
+        for (int32 Id=0;Id<Figure->GetNumSections();++Id)
+        {
+            const auto* Section=Figure->GetProcMeshSection(Id);
+            if (!Section || !Section->bSectionVisible) continue;
+            for (const auto& Vertex:Section->ProcVertexBuffer)
+            {
+                if ((Vertex.Position-Ankle).SizeSquared()>24.*24.) continue;
+                Gap=FMath::Min(Gap,BodySpace.TransformPosition(Vertex.Position).X-50.3);
+            }
+        }
+        UE_LOG(LogTemp,Display,TEXT("Vend kick %d t=%.3f knee=%.3f bow=%.4f gap=%.3f height=%.2f"),Index,Vending->Age,Angle,Bow,Gap,Foot.Z);
+        Test(Gap>=-.03,TEXT("foot swept clear"));
+        if (bStraight)
+        {
+            Test(Vending->Active() && Angle>179.8 && Bow<.06,TEXT("straight leg"));
+        }
+        Test(FMath::Abs(A.Size()-36.623)<.02 && FMath::Abs(B.Size()-35.330)<.02,TEXT("leg length"));
+        if (bImpact)
+        {
+            Test(FMath::Abs(Gap)<.1,TEXT("shoe contact"));
+            Test(Foot.Z-Hip.Z>14. && FMath::Abs(Foot.Y-10.)<.25,TEXT("strike height and lane"));
+        }
+    };
+    const auto& Stations=Vending->Stations;
+    auto Put=[&](const FTransform& Frame)
+    {
+        Vending->End();
+        GetCharacterMovement()->StopMovementImmediately();
+        SetActorLocation(Frame.TransformPosition(FVector(113,6,76)),false,nullptr,ETeleportType::TeleportPhysics);
+        Heading=Frame.Rotator().Yaw;
+    };
+    if (Step==0)
+    {
+        Test(Stations.Num()==13,TEXT("station count"));
+        if (Stations.IsEmpty()) { FPlatformMisc::RequestExit(false); return; }
+        double Best=DBL_MAX;
+        for (int32 I=0;I<Stations.Num();++I)
+        {
+            const auto& B=Stations[I].Base;
+            const double D=FVector::Dist(B.GetLocation(),FVector(-2517,-6537,-76));
+            if (D<Best) { Best=D; Hero=I; }
+            Test(Vending->Find(B.TransformPosition(FVector(108,0,0)))==I,TEXT("front"));
+            Test(Vending->Find(B.TransformPosition(FVector(-106,0,0)))!=I,TEXT("back"));
+            UE_LOG(LogTemp,Display,TEXT("Vend unit %d %s"),I,*B.ToHumanReadableString());
+        }
+    }
+    const int32 Lead=Stations.Num()*25;
+    if (Step<Lead)
+    {
+        const int32 Id=Step/25;
+        const int32 Trial=Step%25;
+        if (Trial==0)
+        {
+            Put(Stations[Id].Base);
+            bAnri=false;
+            bUniform=true;
+            Rig->SetAnri(false);
+        }
+        if (Trial==5)
+        {
+            Interact();
+            Test(Vending->Selected==Id,TEXT("use"));
+            UE_LOG(LogTemp,Display,TEXT("Vend approach %d feet %s"),Id,*Stations[Id].Base.InverseTransformPosition(Feet()).ToString());
+        }
+        if (Trial==6) Vending->Age=.55f;
+        if (Trial==11) Vending->Age=1.f;
+        if (Trial==12)
+        {
+            CheckKick(Stations[Id].Base,Id,true);
+            Vending->Age=1.97f;
+        }
+        if (Trial==17) Vending->Age=2.47f;
+        if (Trial==18)
+        {
+            UE_LOG(LogTemp,Display,TEXT("Vend tray %d gap %.2f feet %s"),Id,Vending->GripGap,*Stations[Id].Base.InverseTransformPosition(Feet()).ToString());
+            Test(Vending->Active() && Vending->GripGap<.9f,TEXT("tray reach"));
+        }
+        if (Trial==22) Vending->End();
+        if (Trial==23) Test(!Vending->Can->IsVisible(),TEXT("cancel"));
+        return;
+    }
+    const auto& Base=Stations[Hero].Base;
+    const int32 Pass=(Step-Lead)/278;
+    const int32 K=(Step-Lead)%278;
+    if (Pass>=6)
+    {
+        UE_LOG(LogTemp,Display,TEXT("Vend review checks %d failed %d"),Count,Failed);
+        FPlatformMisc::RequestExit(false);
+        return;
+    }
+    if (K==0)
+    {
+        Put(Base);
+        bNoShoes=Pass>=4;
+        bAnri=Pass==1 || Pass==3;
+        bUniform=Pass==1 || Pass==2 || Pass==5;
+        Rig->SetAnri(bAnri);
+        bHiddenUI=false;
+        Pitch=-8;
+        Yaw=Base.Rotator().Yaw+177;
+        Range=198;
+    }
+    if (K==36) { Interact(); bHiddenUI=true; }
+    if (K>=36 && K<=258)
+    {
+        Test(Vending->Active(),TEXT("playback"));
+        if (K==37 || K==89 || K==134 || K==204)
+        {
+            Yaw=Base.Rotator().Yaw+(Pass<2?(K==37?108:K==89?98:K==134?219:253):(K==37?-103:K==89?-93:K==134?177:196));
+            Range=K==37?(Pass>=4?220:197):K==89?145:K==134?155:108;
+            Pitch=K==37?(Pass>=4?-8:-11):K==89?-9:K==134?3:12;
+            if (K==37 && Pass>=4) Yaw=Base.Rotator().Yaw+(Pass==4?143.f:-57.f);
+        }
+        if (K==38 || K==90 || K==135 || K==205)
+        {
+            Test(FMath::IsNearlyEqual(float(Boom->TargetArmLength),Range,.2f) &&
+                FMath::Abs(FMath::FindDeltaAngleDegrees(Yaw,float(Boom->GetComponentRotation().Yaw)))<.2f &&
+                FMath::Abs(FMath::FindDeltaAngleDegrees(Pitch,float(Boom->GetComponentRotation().Pitch)))<.2f,TEXT("camera orbit"));
+        }
+    }
+    const bool bKickSample=!bAnri && K>=48 && K<=87;
+    if (bKickSample)
+    {
+        CheckKick(Base,100+Pass,K>=66 && K<=68,K>=66 && K<=68);
+        Test(Rig->CheckSkirt(Pass,K)==0,TEXT("clothing against limbs"));
+    }
+    if (K==111 || K==218)
+    {
+        UE_LOG(LogTemp,Display,TEXT("Vend contact %d k=%d gap %.2f"),Pass,K,Vending->GripGap);
+        Test(Vending->GripGap<.9f,TEXT("hand contact"));
+    }
+    if (K==272)
+    {
+        Test(!Vending->Active() && !Vending->Can->IsVisible() && GetCharacterMovement()->IsMovingOnGround(),TEXT("finish"));
+        return;
+    }
+    if (bKickSample || (Pass<4 && (K==31 || K==60 || K==66 || K==68 || K==80 || K==85 || K==111 || K==122 || K==132 || K==157 || K==191 || K==218 || K==242)) || K==67)
+    {
+        const FString File=FPaths::ProjectSavedDir()/TEXT("Review")/FString::Printf(TEXT("Vend%d_%03d.png"),Pass,K);
+        FScreenshotRequest::RequestScreenshot(File,true,false);
+        UE_LOG(LogTemp,Display,TEXT("Vend %d %d time %.2f feet %s wrist %s can %s foot %s"),Pass,K,Vending->Age,
+            *Base.InverseTransformPosition(Feet()).ToString(),*Base.InverseTransformPosition(Rig->JointWorld(237).GetLocation()).ToString(),
+            *Base.InverseTransformPosition(Vending->Can->GetComponentLocation()).ToString(),*Base.InverseTransformPosition(Rig->JointWorld(11).GetLocation()).ToString());
+    }
+#endif
+}
 
 void AAnzuWalker::StoryReview(int32 Step)
 {
@@ -51,8 +325,8 @@ void AAnzuWalker::StoryReviewStep(int32 Step)
     auto Capture = [&](const TCHAR* Name)
     {
         const FString File = FPaths::ProjectSavedDir() / TEXT("Review") / (FString(Name) + TEXT(".png"));
-        UE_LOG(LogTemp, Display, TEXT("Anzu review %s frame=%d feet=%s eye=%s action=%s light=%d album=%d"),
-            Name, Step, *Feet().ToString(), *View->GetComponentLocation().ToString(), *Rest->Activity().ToString(), Lighting, Menu->AlbumMask);
+        UE_LOG(LogTemp, Display, TEXT("Anzu review %s frame=%d feet=%s eye=%s action=%s light=%d"),
+            Name, Step, *Feet().ToString(), *View->GetComponentLocation().ToString(), *Rest->Activity().ToString(), Lighting);
         FScreenshotRequest::RequestScreenshot(File, true, false);
     };
     auto Lens = [&](FVector Eye, FVector Target, float Vertical)
@@ -70,11 +344,6 @@ void AAnzuWalker::StoryReviewStep(int32 Step)
         Heading = Facing;
         Figure->SetVisibility(true);
         UpdateView();
-    };
-    auto CheckPhoto = [&](int32 Bit)
-    {
-        Shutter();
-        Verify(TEXT("Shutter registered landmark"), (Menu->AlbumMask & Bit) == Bit);
     };
     const FVector ChairSpot(-7671.56,-32241.42,-641.4);
     const FVector Bedside(-7285.61,-32035.68,-210.4);
@@ -189,22 +458,21 @@ void AAnzuWalker::StoryReviewStep(int32 Step)
         Lens({-2610,-1230,74.4}, {-5590,-1790,1026.4}, 49);
         break;
     case 385:
-        CheckPhoto(1);
+        Shutter();
         break;
     case 389:
         Lens({-5564,-1570,297.4}, {-8017,-1689,485.4}, 38);
         break;
     case 430:
-        CheckPhoto(2);
+        Shutter();
         break;
     case 434:
         Lens({-2615,-2126,52.4}, {-3195,-2591,129.4}, 50);
         break;
     case 478:
-        CheckPhoto(4);
+        Shutter();
         break;
     case 483:
-        Verify(TEXT("Album and book unlock"), bPhoto && Menu->AlbumMask == 7 && Rest->Album == 7);
         Verify(TEXT("Photo output"), FPaths::FileExists(FPaths::ProjectSavedDir() / TEXT("Review/Capture.png")));
         SwitchPhoto(false);
         Menu->TestOpen(TEXT("Map"));

@@ -14,6 +14,9 @@ command=u.SystemLibrary.get_command_line()
 voices_only='-AnriVoices' in command
 cue=re.search(r'(?:^|\s)-AnriVoices=(\w+)\b',command)
 pattern='anri_'+cue.group(1)+'.wav' if cue else 'anri_*.wav' if voices_only else '*.wav'
+if '-VendingOnly' in command:
+    pattern='vend_*.wav'
+    voices_only=True
 if '-GearBell' in command:
     pattern='gearbell.wav'
     voices_only=True

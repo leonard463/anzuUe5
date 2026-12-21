@@ -148,7 +148,9 @@ void AAnzuWalker::Aim(bool bToggle,bool bClick,float Dt)
             else
             {
                 Spot(AnzuPetal::Pool+FVector(0,0,166),210,1);
-                for (auto& Node:Scene->GetArrayField(TEXT("lamps"))) Spot(AnzuData::Point(Node->AsObject())-FVector(0,0,55),96,2);
+                for (const auto& P:Map->AvenueLights) Spot(P,72.,2);
+                for (const auto& P:Map->RoadLights) Spot(P,62.,2);
+                for (const auto& P:Map->StreetLights) Spot(P,58.,2);
                 for (const auto& Lamp:AnzuLamps::House) Spot(Lamp.Center,Lamp.Radius+14.,4);
                 for (const auto& Lamp:AnzuLamps::Deck) Spot(Lamp,53.,2);
                 for (int32 Bay=0;Bay<7;++Bay)
@@ -212,7 +214,7 @@ void AAnzuWalker::AnimateEffects(float Dt)
                 FX.Swing=-1;
                 FX.Stars=0;
                 if (FX.Goal==1) ShowCard(false);
-                if (FX.Goal==3 || ((FX.Goal==2 || FX.Goal==4) && !bNight)) { Menu->Weather=Lighting=bNight?0:3; Sky(); }
+                if (FX.Goal==3 || ((FX.Goal==2 || FX.Goal==4) && !bNight)) { SetHour(bNight?14.6:22.); }
                 FX.Goal=0;
                 Rig->Throw(0,0);
             }

@@ -1,4 +1,5 @@
 #include "AnzuGameMode.h"
+#include "AnzuVending.h"
 #include "AnzuMenu.h"
 #include "AnzuMedia.h"
 #include "AnzuRest.h"
@@ -66,19 +67,19 @@ void AAnzuWalker::PlayPose(float Dt,bool bLow)
 {
     auto* Motor=GetCharacterMovement();
     const float Speed=GetVelocity().Size2D();
-    Rig->Equipped=Menu->Equipment[bAnri?1:0];
-    Rig->Locomotion(bPhoto?FrozenSpeed:GetVelocity(),Heading,Motor->IsFalling() || (bPhoto && SaveMode==MOVE_Falling),Flip,bPhoto?0.f:Dt);
-    Rig->LookAt(bPhoto && !bScopeMode && bGaze,View->GetComponentLocation());
+    Rig->PrayerTime=Climate.Age;
+    const FVector GaitVelocity=Climate.Crossing()?TimeGate.Direction*TimeGate.Speed:GetVelocity();
+    Rig->Equipped=Climate.Crossing() || Rest->Working()?0:Menu->Equipment[bAnri?1:0];
+    Rig->Locomotion(bPhoto?FrozenSpeed:GaitVelocity,Heading,Motor->IsFalling() || (bPhoto && SaveMode==MOVE_Falling),Flip,bPhoto?0.f:Dt);
+    Rig->LookAt(!Vending->Active() && bPhoto && !bScopeMode && bGaze,View->GetComponentLocation());
     Rig->React(Zone,Reaction);
-    Rest->Album=Menu->AlbumMask;
     if (Rest->Tick(Dt,bPhoto,bUniform,bNoShoes,*Rig,Heading))
     {
         if (Rest->TakeToast()) Media->Say(TEXT("toast"));
         if (Rest->bNightRequest)
         {
             Rest->bNightRequest=false;
-            Menu->Weather=Lighting=3;
-            Sky();
+            SetHour(22.);
         }
         UpdateView();
         return;
@@ -86,10 +87,9 @@ void AAnzuWalker::PlayPose(float Dt,bool bLow)
     if (Rest->bNightRequest)
     {
         Rest->bNightRequest=false;
-        Menu->Weather=Lighting=3;
-        Sky();
+        SetHour(22.);
     }
-    FName Act=Motion;
+    FName Act=Climate.Crossing()?(TimeGate.Speed>8.f?FName(TEXT("walk")):FName(TEXT("idle"))):Motion;
     if (ClimbAge>=0) Act=TEXT("ladder");
     else if (bRiding) Act=TEXT("sit");
     else if (Flip>=0) Act=TEXT("flip");
@@ -99,22 +99,32 @@ void AAnzuWalker::PlayPose(float Dt,bool bLow)
     if (!bRiding) { Figure->SetRelativeLocation(FVector(0,0,-GetCapsuleComponent()->GetScaledCapsuleHalfHeight())); }
     UpdateView();
     if (bRiding) Gait(bPhoto?0.f:Dt);
-    Rig->Pose(Act,Dt,bUniform,bNoShoes);
+    Rig->Pose(Act,Dt,bUniform,bNoShoes,0,0.f,Vending->Active()?Vending.Get():nullptr);
 }
 
 void AAnzuWalker::Walk(APlayerController* PC,float Dt)
 {
     auto Held=[&](FKey K){return PC->IsInputKeyDown(Menu->Key(K));};
     auto Press=[&](FKey K){return PC->WasInputKeyJustPressed(Menu->Key(K));};
+    Rest->SetResident(bAnri);
     Menu->Position=Feet();
     Menu->bPhoto=bPhoto;
-    Menu->bCanInvite=bPhoto && !bScopeMode && !bAnri && !bSwitchPending;
+    Menu->bCanInvite=!Vending->Active() && bPhoto && !bScopeMode && !bAnri && !bSwitchPending;
     Menu->bUniform=bUniform;
     Menu->bGuestUniform=bAnriUniform;
     Menu->bAnri=bAnri;
     Menu->bCoast=bSeaside;
     Menu->Motion=Motion.IsNone() && Mood?FName(*FString::Printf(TEXT("mood%d"),Mood)):Motion;
-    Menu->bStanding=!bRiding && !Rest->Active() && ClimbAge<0 && Slide<0;
+    Menu->bStanding=!Vending->Active() && !bRiding && !Rest->Active() && ClimbAge<0 && Slide<0;
+    Menu->bCanMeditate=Menu->bStanding && !bPhoto && !bMachine && !bSwitchPending && !bVisiting &&
+        Changing<0.f && Passing<0.f && !Climate.Crossing() && !Effects->bReady && Effects->Swing<0.f &&
+        GetCharacterMovement()->IsMovingOnGround();
+    if (!Menu->Active()) TimeGate.bPlanned=false;
+    else if (Menu->bCanMeditate)
+    {
+        if (!TimeGate.bPlanned) FindTimePath();
+        Menu->bCanMeditate=TimeGate.Distance>0.f;
+    }
     Menu->Weather=Lighting;
     Media->Mix(bSeaside && !Menu->InTitle(),Menu->Music,Menu->Voice,Menu->MenuVolume,Dt);
     QualityNotice-=Dt;
@@ -129,7 +139,7 @@ void AAnzuWalker::Walk(APlayerController* PC,float Dt)
     }
     if (bMachine)
     {
-        if (Press(EKeys::U) || Press(EKeys::Escape)) { SetCrane(false); return; }
+        if (Press(EKeys::F) || Press(EKeys::Escape)) { SetCrane(false); return; }
         float DX,DY;
         Menu->MouseDelta(PC,DX,DY);
         Lean.X=FMath::Clamp(Lean.X+DX*.0035,-.5,.5);
@@ -159,14 +169,14 @@ void AAnzuWalker::Walk(APlayerController* PC,float Dt)
         AnimateEffects(Dt);
         return;
     }
+    if (Climate.Crossing()) { WalkTimeGate(PC,Dt); return; }
     if (Menu->Tick(PC,Dt)) return;
     if (Press(EKeys::F6))
     {
         SwitchCharacter();
         if (TickCharacterSwitch(PC,Dt)) return;
     }
-    if (Press(EKeys::F3)) { Menu->Quality=(Detail+1)%3; Command(TEXT("quality")); }
-    if (Press(EKeys::F)) Command(TEXT("fullscreen"));
+    if (Press(EKeys::F3)) Menu->ChooseQuality(AnzuGraphics::Next(Detail));
     if (Press(EKeys::H)) bHiddenUI=!bHiddenUI;
     if (Press(EKeys::Zero)) ClearPose();
     if (Press(EKeys::T)) ChangeOutfit();
@@ -175,8 +185,9 @@ void AAnzuWalker::Walk(APlayerController* PC,float Dt)
     FVector2D Input(int32(Held(EKeys::D)||Held(EKeys::Right))-int32(Held(EKeys::A)||Held(EKeys::Left)),
                     int32(Held(EKeys::W)||Held(EKeys::Up))-int32(Held(EKeys::S)||Held(EKeys::Down)));
 #if !UE_BUILD_SHIPPING
-    if (ReviewStep>=521 && ReviewStep<551) Input=FVector2D(0,1);
-    if (ReviewStep==549)
+    const bool bTravelReview=ReviewStep>=521 && ReviewStep<551 && !FParse::Param(FCommandLine::Get(),TEXT("AnzuVendingReview"));
+    if (bTravelReview) Input=FVector2D(0,1);
+    if (bTravelReview && ReviewStep==549)
     {
         UE_LOG(LogTemp,Display,TEXT("Anzu movement speed=%.1f cm/s, grounded=%d"),GetVelocity().Size2D(),int32(GetCharacterMovement()->IsMovingOnGround()));
     }
@@ -211,7 +222,6 @@ void AAnzuWalker::Walk(APlayerController* PC,float Dt)
         AnimateEffects(Dt);
         return;
     }
-    if (Press(EKeys::L)) { Menu->Weather=Lighting=(Lighting+1)%4; Sky(); }
     if (Press(EKeys::R)) { ClearPose(); OpenDistrict(bSeaside,false); return; }
     if (Press(EKeys::Z) && !bSeaside && FVector::Dist2D(Feet(),FVector(1572,-2052,43))<370)
     {
@@ -245,13 +255,31 @@ void AAnzuWalker::Walk(APlayerController* PC,float Dt)
     const bool bGround=Motor->IsMovingOnGround();
     if (bGround) { AirSteps=0; Flip=-1.f; }
     const bool bJump=Press(EKeys::SpaceBar);
+    auto Serve=[&]()
+    {
+        Vending->Tick(*this,Feet(),Heading,*Media,Dt);
+        PlayPose(Dt,false);
+        AnimateEffects(Dt);
+    };
+    if (Vending->Active())
+    {
+        if (Press(EKeys::F) || bJump || (Vending->Age>.53f && !Input.IsNearlyZero()))
+        {
+            Vending->End();
+            PlayPose(Dt,false);
+            AnimateEffects(Dt);
+        }
+        else Serve();
+        return;
+    }
     if (Rest->Active() && (!Input.IsNearlyZero() || bJump)) Rest->Leave();
     if (Slide<0 && FX.Swing<0 && FX.Change<0 && !FX.bReady)
     {
-        if (Press(EKeys::U))
+        if (Press(EKeys::F))
         {
             SetLow(false);
             Interact();
+            if (Vending->Active()) { Serve(); return; }
             if (bMachine || Passing>=0 || ClimbAge>=0) return;
         }
         if (!bRiding && bGround)

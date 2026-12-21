@@ -22,6 +22,7 @@
 !/Build/GSI.txt
 /Tools/*.md
 /Tools/*/
+!/Tools/Yamate/
 /Tools/ReviewEnvironment.ps1
 /Tools/SetupBuildTools.ps1
 /Tools/ImportLegacySaves.ps1

@@ -455,7 +455,8 @@ void AAnzuFountain::Tick(float DeltaSeconds)
     {
         const double Distance=FVector::Distance(Eye,Center);
         if (Distance>(bPlaza?4600.:5600.)) { return; }
-        const double Interval=Distance<(bPlaza?2100.:2750.)?0.:Distance<3500.?1./15.:1./8.;
+        const double Native=Distance<(bPlaza?2100.:2750.)?0.:Distance<3500.?1./15.:1./8.;
+        const double Interval=FMath::Max(Native,WaterQuality==0?1./15.:WaterQuality==1?1./25.:0.);
         if (Flow->Seconds-Pool.LastUpdate<Interval) { return; }
         Pool.Update(Mesh,Flow->Seconds,bPlaza);
         Pool.LastUpdate=Flow->Seconds;

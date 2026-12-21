@@ -1,4 +1,6 @@
 #include "AnzuDistrict.h"
+#include "AnzuGraphics.h"
+#include "ProceduralMeshComponent.h"
 #include "AnzuData.h"
 #include "AnzuGarden.h"
 #include "Components/BoxComponent.h"
@@ -36,15 +38,20 @@ static bool HasNewJoinery(int32 Id)
            (Id>=119 && Id<=121) || (Id>=123 && Id<=129) || Id==234 || Id==235;
 }
 
+FString AAnzuDistrict::ShapePath(int32 Id)
+{
+    const bool bNew=HasNewJoinery(Id);
+    const FString Name=bNew?FString::Printf(TEXT("SM_Detail_%04d"),Id):AnzuData::MeshName(Id);
+    const FString Folder=bNew?TEXT("/Game/Anzu/Architecture/"):TEXT("/Game/Anzu/Geometry/");
+    return Folder+Name+TEXT(".")+Name;
+}
+
 UStaticMesh* AAnzuDistrict::ShapeAt(int32 Id)
 {
     auto& Entry=Shapes.FindOrAdd(Id);
     if (!Entry)
     {
-        const bool bNew=HasNewJoinery(Id);
-        const FString Name=bNew?FString::Printf(TEXT("SM_Detail_%04d"),Id):AnzuData::MeshName(Id);
-        const FString Folder=bNew?TEXT("/Game/Anzu/Architecture/"):TEXT("/Game/Anzu/Geometry/");
-        Entry=LoadObject<UStaticMesh>(nullptr,*(Folder+Name+TEXT(".")+Name));
+        Entry=LoadObject<UStaticMesh>(nullptr,*ShapePath(Id));
     }
     return Entry;
 }
@@ -52,6 +59,12 @@ UStaticMesh* AAnzuDistrict::ShapeAt(int32 Id)
 void AAnzuDistrict::Assemble(bool bCape,USceneComponent* Mount,const TSharedPtr<FJsonObject>& Scene)
 {
     using namespace AnzuData;
+    TSet<int32> Retired;
+    if (!bCape)
+    {
+        if (!StreetPlan) StreetPlan=Read(TEXT("Yamate.json"));
+        for (const auto& Id:StreetPlan->GetArrayField(TEXT("retire"))) { Retired.Add(int32(Id->AsNumber())); }
+    }
     const auto& Nodes=Scene->GetArrayField(TEXT("nodes"));
     struct FBranch
     {
@@ -77,6 +90,7 @@ void AAnzuDistrict::Assemble(bool bCape,USceneComponent* Mount,const TSharedPtr<
         const FString Label=N->GetStringField(TEXT("label"));
         int32 Id=N->GetIntegerField(TEXT("mesh"));
         const int32 Parent=N->GetIntegerField(TEXT("parent"));
+        if (Retired.Contains(I)) { continue; }
         if (N->GetIntegerField(TEXT("lod"))>0) { continue; }
         if (Zone==TEXT("Beret_Doll") || Zone==TEXT("Ribbon_Doll"))
         {
@@ -180,7 +194,16 @@ void AAnzuDistrict::Assemble(bool bCape,USceneComponent* Mount,const TSharedPtr<
                 const bool bGround=(Mat==1 || Mat==6 || Mat==7 || Mat==8 || Mat==14 ||
                     (Mat>=103 && Mat<=108) || Mat==157 || Mat==158 || Mat==175 || Mat==196);
                 Visual->SetCastShadow(!bGround && Mat!=62 && Mat!=229 && N->GetBoolField(TEXT("shadow")));
-                if (HasNewJoinery(Id)) return;
+                if (HasNewJoinery(Id))
+                {
+                    // Both blue leaves share a mesh. Only the dining-room face is wood.
+                    if (Id==127 && Doors.IsValidIndex(Branch.Door) && Doors[Branch.Door].Label==TEXT("Pantry"))
+                    {
+                        for (int32 J=0;J<Visual->GetNumMaterials();++J)
+                            if (Visual->GetMaterial(J)==MaterialAt(117)) Visual->SetMaterial(J,MaterialAt(64));
+                    }
+                    return;
+                }
                 for (int32 J=0;J<Slots.Num();++J)
                 {
                     const int32 Slot=int32(Slots[J]->AsNumber());
@@ -216,6 +239,19 @@ void AAnzuDistrict::Assemble(bool bCape,USceneComponent* Mount,const TSharedPtr<
                 Finish(Visual);
                 Attach(Visual,Branch.Anchor,Branch.Relative);
             }
+        }
+        if (Label==TEXT("BGLibrary"))
+        {
+            // The upholstery and its collision were extracted from the library
+            // mesh. Move the same object when the chair is pulled out.
+            auto* Chair=NewObject<UStaticMeshComponent>(this);
+            Chair->SetStaticMesh(LoadObject<UStaticMesh>(nullptr,TEXT("/Game/Anzu/Architecture/SM_Furniture_0115.SM_Furniture_0115")));
+            Chair->SetMobility(EComponentMobility::Movable);
+            Chair->SetCollisionProfileName(TEXT("BlockAll"));
+            Chair->SetCollisionResponseToChannel(ECC_GameTraceChannel1,ECR_Ignore);
+            Chair->SetCanEverAffectNavigation(false);
+            Attach(Chair,Branch.Anchor,FTransform(FVector(-306.4,5.1,2.68))*Branch.Relative);
+            Furniture.Add(TEXT("Seat Study"),Chair);
         }
         if (Label==TEXT("BGStairs"))
         {
@@ -361,9 +397,183 @@ bool AAnzuDistrict::ToggleDoor(FVector Feet)
     return true;
 }
 
+void AAnzuDistrict::TrackScenery(UInstancedStaticMeshComponent* Set,const FString& Name,int32 Id,int32 Range,bool bShadow)
+{
+    EBatch Type;
+    if (Id>=137 && Id<=148) Type=EBatch::Tree;
+    else if (Id>=242 && Id<=265) Type=EBatch::Flower;
+    else if (Id>=266 && Id<=289) Type=EBatch::Shrub;
+    else if (Name.StartsWith(TEXT("SM_Atelier_25"))) Type=EBatch::Grass;
+    else if (Name.StartsWith(TEXT("SM_Yamate_Auto_")) || Name.StartsWith(TEXT("SM_Yamate_Glass_"))) Type=EBatch::Car;
+    else if (Name.StartsWith(TEXT("SM_Yamate_Ridge_")) || Name.StartsWith(TEXT("SM_Yamate_Hills_"))) Type=EBatch::Outer;
+    else return;
+    auto& Group=SceneryGroups.AddDefaulted_GetRef();
+    Group={Set,Id,Range,Type,bShadow};
+    if (SceneQuality!=3) UpdateScenery(Group);
+}
+
+void AAnzuDistrict::UpdateScenery(const FSceneryGroup& Group)
+{
+    auto* Set=Group.Set.Get();
+    if (!Set) return;
+    const int32 Q=SceneQuality;
+    int32 End=Group.Range;
+    bool Visible=true,Shadow=Group.bShadow;
+    if (Group.Mesh>=0)
+    {
+        const int32 Id=AnzuGraphics::TreeMesh(Group.Mesh,Q);
+        if (auto* Mesh=ShapeAt(Id); Mesh && Mesh!=Set->GetStaticMesh()) Set->SetStaticMesh(Mesh);
+    }
+    if (Q<3)
+    {
+        int32 MaxRange=0;
+        switch (Group.Batch)
+        {
+        case EBatch::Tree:
+        case EBatch::Flower:
+            MaxRange=Q==0?14900:Q==1?19100:25100;
+            Shadow&=Q>0;
+            break;
+        case EBatch::Shrub:
+            MaxRange=Q==0?5500:Q==1?7600:9700;
+            Shadow&=Q>1;
+            break;
+        case EBatch::Car:
+            MaxRange=Q==0?8700:Q==1?11700:17500;
+            break;
+        case EBatch::Grass:
+            MaxRange=Q<=1?2900:4400;
+            Visible=Q!=0;
+            Shadow=false;
+            break;
+        case EBatch::Outer:
+            // Keep the harbour and hillside silhouettes on all presets.
+            Shadow=false;
+            break;
+        }
+        if (MaxRange>0) End=End>0?FMath::Min(End,MaxRange):MaxRange;
+    }
+    if (End>0) Set->SetCullDistances(FMath::Max(0,End-600),End);
+    Set->SetCastShadow(Shadow);
+    Set->SetVisibility(Visible);
+}
+
+void AAnzuDistrict::SetRenderingBudget(int32 Scenery,int32 Reflections)
+{
+    if (MirrorQuality!=Reflections)
+    {
+        MirrorQuality=Reflections;
+        CurrentMirror=INDEX_NONE;
+        if (MirrorSurface) MirrorSurface->SetVisibility(false);
+    }
+    if (SceneQuality==Scenery) return;
+    SceneQuality=Scenery;
+    for (const auto& Group:SceneryGroups) UpdateScenery(Group);
+}
+
+void AAnzuDistrict::AttachWheel(UInstancedStaticMeshComponent* Part,bool bRim)
+{
+    SetActorTickEnabled(true);
+    auto& Layer=Wheel.AddDefaulted_GetRef();
+    Layer.Part=Part;
+    Layer.bRim=bRim;
+    Layer.Frames.SetNum(Part->GetInstanceCount());
+    for (int32 I=0;I<Layer.Frames.Num();++I) { Part->GetInstanceTransform(I,Layer.Frames[I]); }
+    if (bRim && !Layer.Frames.IsEmpty())
+    {
+        Hub=Layer.Frames[0];
+        // The axle is fixed. Only the rim and gondolas follow Revolution.
+        auto* Face=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Anzu/Architecture/MI_Bluff_LEDClock.MI_Bluff_LEDClock"));
+        auto* Bar=LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cube.Cube"));
+        if (!Bar || !Face || ClockBars) return;
+        ClockGlow=UMaterialInstanceDynamic::Create(Face,this);
+        ClockBars=NewObject<UInstancedStaticMeshComponent>(this);
+        ClockBars->SetupAttachment(GetRootComponent());
+        ClockBars->SetRelativeTransform(Hub);
+        ClockBars->SetStaticMesh(Bar);
+        ClockBars->SetMaterial(0,ClockGlow);
+        ClockBars->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        ClockBars->SetCanEverAffectNavigation(false);
+        ClockBars->SetCastShadow(false);
+        ClockBars->SetVisibleInRayTracing(false);
+        ClockBars->RegisterComponent();
+    }
+}
+
+void AAnzuDistrict::SetWheelClock(double GameHour,float Daylight)
+{
+    if (!ClockBars) return;
+    if (Daylight>=0.f)
+    {
+        const float Power=FMath::Lerp(6.2f,59.f,Daylight);
+        if (!FMath::IsNearlyEqual(ClockPower,Power,.12f))
+        {
+            ClockPower=Power;
+            ClockGlow->SetScalarParameterValue(TEXT("Power"),Power);
+        }
+    }
+    const int32 Minute=FMath::FloorToInt(GameHour*60.+1.e-8)%(24*60);
+    if (Minute==ClockMinute) return;
+    ClockMinute=Minute;
+    const int32 Digits[]={Minute/600,(Minute/60)%10,(Minute%60)/10,Minute%10};
+    // Top, upper left/right, centre, lower left/right, bottom.
+    constexpr uint8 Segments[]={0x77,0x24,0x5d,0x6d,0x2e,0x6b,0x7b,0x25,0x7f,0x6f};
+    // All sixty segments stay in one instance buffer. Unlit bars retreat
+    // inside the opaque dial so the display can change without reallocating.
+    TArray<FTransform,TInlineAllocator<60>> Bars;
+    for (int32 Face:{-1,1})
+    {
+        auto Add=[&](double U,double V,double W,double H,bool bOn)
+        {
+            Bars.Emplace(FQuat::Identity,FVector(Face*(bOn?857.:817.),-Face*U,V),FVector(.094,W,H));
+        };
+        for (int32 I=0;I<4;++I)
+        {
+            const double Center=(I-1.5)*342.+(I<2?-54.:54.);
+            for (int32 Bit=0;Bit<7;++Bit)
+            {
+                const bool Horizontal=(Bit%3==0);
+                const double X=Horizontal?0.:(Bit%3==1?-111.:111.);
+                const double Z=Bit==0?211.:Bit<=2?106.:Bit==3?0.:Bit<=5?-106.:-211.;
+                Add(Center+X,Z,Horizontal?2.13:.486,Horizontal?.477:1.69,
+                    (Segments[Digits[I]]&(1<<Bit))!=0);
+            }
+        }
+        for (int Sign:{-1,1}) Add(0.,Sign*81.,.55,.55,true);
+    }
+    if (!ClockBars->GetInstanceCount())
+    {
+        ClockBars->PreAllocateInstancesMemory(Bars.Num());
+        for (const auto& T:Bars) ClockBars->AddInstance(T);
+    }
+    else
+    {
+        for (int32 I=0;I<Bars.Num();++I)
+            ClockBars->UpdateInstanceTransform(I,Bars[I],false,I+1==Bars.Num(),true);
+    }
+}
+
 void AAnzuDistrict::Tick(float Seconds)
 {
     Super::Tick(Seconds);
+    WheelTime+=Seconds;
+    if (WheelTime-LastWheel>(SceneQuality<2?.33:.093) && !Wheel.IsEmpty())
+    {
+        LastWheel=WheelTime;
+        const FQuat Revolution(Hub.GetUnitAxis(EAxis::X),WheelTime*(UE_DOUBLE_PI/450.));
+        for (const auto& Layer:Wheel)
+        {
+            auto* Part=Layer.Part.Get();
+            if (!Part) { continue; }
+            for (int32 I=0;I<Layer.Frames.Num();++I)
+            {
+                auto Frame=Layer.Frames[I];
+                if (Layer.bRim) Frame.SetRotation(Revolution*Frame.GetRotation());
+                else Frame.SetLocation(Hub.GetLocation()+Revolution.RotateVector(Frame.GetLocation()-Hub.GetLocation()));
+                Part->UpdateInstanceTransform(I,Frame,false,I==Layer.Frames.Num()-1,true);
+            }
+        }
+    }
     const auto* Player=UGameplayStatics::GetPlayerPawn(this,0);
     if (!Player) { return; }
     bool bMoving=false;
@@ -411,7 +621,7 @@ void AAnzuDistrict::Tick(float Seconds)
         for (const auto& Leaf:Door.Leaves) Leaf.Pivot->SetRelativeTransform(SwingPose(Leaf));
         bMoving|=Next!=(Door.bOpened?1.:0.);
     }
-    SetActorTickEnabled(bMoving);
+    SetActorTickEnabled(bMoving || !Wheel.IsEmpty());
 }
 TArray<FString> AAnzuDistrict::Opened() const
 {

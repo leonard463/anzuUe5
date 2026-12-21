@@ -35,6 +35,7 @@ def original(id):
 def checked_export(id, remove=None, replace=False, place=None, revise=None):
     """Coalesce the surviving material islands with replacements. Keep collision on
     the same triangles as the visual mesh, including re-cut openings."""
+    room_detail(id)
     export(8000+id)
     m, node = library['meshes'][-1], library['nodes'][-1]
     path = data/m['file']
@@ -87,81 +88,139 @@ def edged(f,x,h,d,w,t,th,mat,c=.004):
 
 
 def machine():
-    start()
+    start_kit()
     f=Wall(-Y,0)
     edge=lambda *args:edged(f,*args)
-    # Steel case, rebate and proud gasket, on levelling feet.
+    def panel(x,h,d,w,t,area):
+        u,v,a,b=area
+        origin=len(vertices)
+        for p in (0,1):
+            for z in (0,1):
+                glazing[len(vertices)]=((u+4+(1-p)*(a-8))/2048,1-(v+4+(1-z)*(b-8))/2048)
+                vertices.append(f(x+(p-.5)*w,h+(z-.5)*t,d))
+        n=origin
+        faces.append((n,n+2,n+3,n+1))
+        finishes.append(191)
+
+    def wrap(x,h,d,r,t,i,count=32):
+        for j in range(count+1):
+            p=j/count
+            angle=(p-.5)*2*pi
+            for z in (0,1):
+                glazing[len(vertices)]=((i%4*512+4+(1-p)*504)/2048,1-(i//4*512+4+(1-z)*504)/2048)
+                vertices.append(f(x+r*sin(angle),h+(z-.5)*t,d+r*cos(angle)))
+            if j:
+                n=len(vertices)
+                faces.append((n-4,n-2,n-1,n-3))
+                finishes.append(191)
+
     for x in (-.425,.425):
-        for z in (-.302,.311):
-            turned(f(x,0,z),Z,[(0,.062),(.021,.063),(.026,.044),(.084,.041)],CAST,16)
-    edge(0,.951,-.032,1.06,1.764,.726,RED,.036)
-    edge(0,.961,.348,1.047,1.735,.065,RECESS,.024)
-    edge(0,.967,.382,1.033,1.716,.064,RED,.03)
-    edge(0,1.403,.417,.965,.827,.025,TRIM,.033)
-    edge(0,1.401,.433,.925,.784,.016,RECESS,.025)
+        for z in (-.29,.255):
+            turned(f(x,0,z),Z,[(0,.062),(.021,.063),(.026,.044),(.084,.041)],CAST,20)
+            turned(f(x,.03,z),Z,[(0,.045),(.018,.045)],STEEL,6)
+    edge(0,.951,-.022,1.06,1.764,.614,RED,.036)
+    edge(0,.961,.291,1.047,1.735,.024,RECESS,.024)
+    for x,h,w,t in [(0,1.116,1.04,1.393),(0,.169,1.04,.13),(-.346,.326,.348,.188),(.464,.326,.112,.188)]:
+        edge(x,h,.357,w,t,.115,RED,.012)
+    edge(0,1.397,.417,.994,.827,.025,TRIM,.033)
+    edge(0,1.397,.433,.958,.788,.016,RECESS,.025)
     for side in (-1,1):
-        f.jamb(side*.473,1.006,1.798,.455,.072,.024,ENAMEL)
-        f.jamb(side*.451,1.021,1.781,.448,.011,.008,LAMP)
+        f.jamb(side*.485,1.006,1.798,.455,.072,.024,ENAMEL)
+        f.jamb(side*.467,1.021,1.781,.45,.011,.008,LAMP)
     for i in range(3):
-        bottom=1.061+.245*i
-        f.across(-.456,.456,bottom-.013,.459,.077,.047,ENAMEL)
-        f.across(-.446,.446,bottom-.033,.499,.003,.008,BLUE if i!=1 else RED)
-        for j in range(9):
-            x=(j-4)*.099
-            colour=(BLUE,RED,ENAMEL,GREEN,91,CAST,64,IVORY,113)[(j+i*3)%9]
-            ink=PAPER if colour not in (IVORY,91,ENAMEL) else IRON
-            h=.111 if (i+j)%3==2 else .139 if i==1 else .124
-            org=f(x,bottom+.01,.466)
-            turned(org,Z,[(0,.022),(.005,.026),(.014,.029),(h-.012,.029),(h,.023)],colour,20)
-            if i==2 or (j+i)%4==0:
-                turned(org,Z,[(h,.023),(h+.012,.021),(h+.023,.012),(h+.032,.012)],SILL,16)
-                turned(org,Z,[(h+.031,.014),(h+.044,.014)],ink,16)
+        bottom=1.064+.246*i
+        f.across(-.467,.467,bottom-.013,.459,.077,.047,ENAMEL)
+        for j in range(10):
+            x=(4.5-j)*.092
+            k=((1,7,10,6,3,0,9,2,8,11),(0,0,2,5,8,1,6,9,4,11),(4,4,5,3,3,10,9,11,8,6))[i][j]
+            colour=(BLUE,WAL,91,GREEN,IVORY,91,RED,CAST,123,64,HONEY,BLUE)[k]
+            bottle=i==2 or k in (3,4,10)
+            h=.143 if bottle else .102 if k in (1,7) else .123
+            org=f(x,bottom+.015,.467)
+            turned(org,Z,[(0,.024),(.005,.029),(.014,.032),(h-.012,.032),(h,.026)],colour,24)
+            wrap(x,bottom+.015+h*.5,.467,.0324,h-.018,k)
+            if bottle:
+                turned(org,Z,[(h,.026),(h+.011,.02),(h+.021,.012),(h+.027,.012)],SILL,20)
+                turned(org,Z,[(h+.026,.015),(h+.039,.015)],TRIM if j%2 else GREEN,20)
+                for r in (.006,.138):
+                    torus(org+Z*r,Z,.029,.0015,colour,24,5)
             else:
-                torus(org+Z*h,Z,.023,.0022,STEEL,18,5)
-                pipe(org+Z*h,org+Z*(h+.0015),.022,STEEL,18)
-            # Printed bands, medallion and plinth price strips, individual vending buttons.
-            for u in (.23,.74):
-                turned(org,Z,[(h*u,.0294),(h*u+.004,.0294)],ink,16)
-            pipe(org+Z*h*.51-Y*.026,org+Z*h*.51-Y*.030,.012,ink,12)
-            edge(x,bottom-.012,.499,.064,.021,.006,TRIM,.004)
-            for digit in (-1,0,1):
-                f.jamb(x+digit*.008,bottom-.018,bottom-.008,.503,.001,.004,IRON,.0004)
-            edge(x,bottom-.058,.48,.073,.025,.028,IRON,.01)
-            edge(x,bottom-.058,.495,.055,.013,.01,64 if i!=1 else RED,.006)
-            edge(x,bottom-.059,.501,.027,.003,.004,81,.001)
-        f.across(-.446,.446,bottom+.182,.46,.045,.007,LAMP)
-    edge(.281,.666,.426,.344,.502,.061,RECESS,.042)
-    edge(.282,.675,.462,.318,.467,.021,CAST,.032)
-    edge(.279,.826,.48,.254,.081,.013,IRON,.012)
-    edge(.298,.828,.489,.139,.044,.008,64,.006)
-    for x in (.162,.18,.198):
-        pipe(f(x,.824,.485),f(x,.824,.497),.005,GREEN,10)
+                torus(org+Z*h,Z,.026,.0019,CHROME,24,6)
+                pipe(org+Z*h,org+Z*(h+.0015),.025,STEEL,24)
+            hot=i==0 and j<5
+            panel(x,bottom-.013,.498,.076,.022,(1024+256*(k%4),1536,256,112))
+            panel(x,bottom-.034,.498,.084,.016,(1536 if hot else 1024,1648,256,88))
+            edge(x,bottom-.059,.48,.077,.029,.03,IRON,.012)
+            edge(x,bottom-.059,.496,.063,.018,.012,RED if hot else 64,.009)
+            edge(x,bottom-.058,.503,.038,.005,.004,LAMP,.002)
+        f.across(-.461,.461,bottom+.204,.46,.049,.006,LAMP)
+    edge(-.281,.686,.426,.358,.521,.061,RECESS,.033)
+    edge(-.282,.695,.462,.338,.489,.021,CAST,.029)
+    edge(-.279,.865,.48,.27,.092,.013,IRON,.012)
+    panel(-.279,.865,.488,.246,.069,(1024,1736,512,150))
     for r,m in ((.067,TRIM),(.055,IRON),(.049,STEEL)):
-        pipe(f(.362,.686,.471),f(.362,.686,.505-.15*r),r,m,24)
-    edge(.362,.687,.501,.009,.065,.009,RECESS)
-    edge(.203,.689,.482,.139,.133,.03,IRON,.021)
+        pipe(f(-.362,.696,.471),f(-.362,.696,.505-.15*r),r,m,32)
+    edge(-.362,.697,.501,.009,.065,.009,RECESS)
+    panel(-.362,.791,.479,.139,.041,(1536,1886,512,162))
+    edge(-.203,.704,.482,.139,.136,.03,IRON,.021)
     for r in (.02,.032,.043):
-        torus(f(.203,.689,.498),-Y,r,.0014,64,20,5)
-    edge(.278,.535,.481,.232,.059,.033,IRON)
-    edge(.278,.539,.499,.195,.008,.006,STEEL)
-    edge(-.198,.748,.423,.428,.146,.021,ENAMEL,.039)
-    for i in range(4):
-        t=i*pi*.5+pi*.25
-        pipe(f(-.198+.028*cos(t),.747+.028*sin(t),.432),f(-.198+.028*cos(t),.747+.028*sin(t),.438),.025,64,22)
-    edge(-.116,.309,.43,.671,.235,.044,TRIM,.029)
-    edge(-.116,.304,.456,.639,.193,.02,IRON,.019)
-    edge(-.116,.331,.477,.603,.119,.033,CAST,.021)
-    f.across(-.417,.185,.269,.503,.031,.019,STEEL)
-    edge(.339,.315,.439,.161,.171,.034,RECESS,.027)
-    edge(.339,.337,.459,.13,.094,.024,STEEL,.018)
-    for j in range(4):
-        f.across(-.464,.464,.099+.019*j,.427,.034,.009,IRON)
+        torus(f(-.203,.704,.498),-Y,r,.0014,64,24,5)
+    edge(-.247,.542,.481,.218,.071,.033,IRON)
+    edge(-.247,.54,.499,.19,.008,.006,STEEL)
+    panel(-.247,.585,.499,.137,.03,(1536,1736,512,150))
+    pipe(f(-.39,.573,.469),f(-.39,.573,.51),.027,CHROME,24)
+    bar(f(-.39,.573,.513),f(-.428,.506,.515),.029,.024,-Y,RED,.005)
+    edge(.19,.761,.425,.487,.155,.024,ENAMEL,.025)
+    panel(.19,.761,.438,.471,.134,(0,1536,1024,288))
+    edge(.118,.326,.311,.58,.186,.015,RECESS)
+    for x in (-.186,.422):
+        edge(x,.326,.381,.033,.208,.161,IRON,.011)
+        edge(x,.326,.463,.034,.203,.009,STEEL,.009)
+        for z in (.248,.401):
+            pipe(f(x,z,.466),f(x,z,.47),.0055,CHROME,10)
+    for z,t in ((.244,.034),(.424,.035)):
+        edge(.118,z,.385,.595,t,.175,IRON,.009)
+    edge(.118,.26,.394,.566,.007,.15,STEEL)
+    edge(.118,.446,.45,.613,.059,.051,CAST,.011)
+    panel(.118,.446,.477,.292,.047,(0,1824,1024,224))
+    edge(.118,.265,.467,.57,.017,.012,CHROME)
+    edge(-.339,.315,.439,.161,.171,.034,RECESS,.027)
+    edge(-.339,.322,.459,.13,.086,.023,STEEL,.017)
+    edge(-.339,.3,.471,.105,.025,.018,IRON,.012)
+    panel(-.339,.382,.461,.136,.029,(1024,1886,512,162))
+    for j in range(5):
+        f.across(-.464,.464,.112+.019*j,.427,.034,.009,IRON)
     for side in (-1,1):
         vent=Wall(side*X,.53)
         for i in range(13):
             vent.across(-.215,.21,.176+i*.017,.002,.009,.009,CAST)
             vent.across(-.213,.209,.18+i*.017,.007,.011,.005,RED)
+        for h in (.28,.94,1.642):
+            pipe(f(side*.522,h,.3),f(side*.522,h+.089,.3),.013,STEEL,16)
     checked_export(83,replace=True)
+    start_kit()
+    turned(f(0,0,0),Z,[(-.06,.025),(-.059,.028),(-.053,.0315),(-.048,.033),(.047,.033),(.054,.031),(.058,.027),(.059,.027)],STEEL,64)
+    wrap(0,0,0,.03318,.097,0,64)
+    for h,r in ((-.059,.026),(.059,.027),(.056,.026)):
+        torus(f(0,h,0),Z,r,.0012,CHROME,48,8)
+    for h in (-.051,.051):
+        pipe(f(0,h,0),f(0,h+.001,0),.0327,BLUE,48)
+    pipe(f(0,.0585,0),f(0,.05945,0),.026,CHROME,48)
+    pipe(f(0,.0594,.015),f(0,.05967,.015),.0082,RECESS,36)
+    for offset in (-.012,-.004):
+        torus(f(0,.0601,offset),Z,.006,.0017,STEEL,24,8)
+    pipe(f(0,.059,0),f(0,.061,0),.0021,CHROME,12)
+    export(2514)
+    start_kit()
+    edge(0,-.063,0,.563,.121,.009,CAST,.009)
+    edge(0,-.051,.005,.545,.077,.004,IRON,.008)
+    for s in (-1,1):
+        pipe(f(s*.273,0,0),f(s*.289,0,0),.007,STEEL,16)
+    edge(0,-.102,.005,.44,.011,.012,STEEL)
+    for j in range(3):
+        edge(0,-.034-.013*j,.008,.056,.003,.004,ENAMEL)
+    export(2515)
+    start_kit()
 
 
 def cabinet(f, first, span, count, base, levels):
@@ -237,7 +296,7 @@ def shelves():
     checked_export(104,lambda m,x,z,h:(x> -3.80)&(z>8.49)&(h<3.12))
     start()
     cabinet(Wall(-Y,-6.095),-1.012,5.734,4,.146,6)
-    checked_export(115,lambda m,x,z,h:(z>5.471)&(z<6.232)&(x<1.28)&(x> -4.952)&(h<2.692))
+    checked_export(115,lambda m,x,z,h:(z>5.471)&(z<6.232)&(x<1.28)&(x> -4.952)&(h<2.692),revise=library_trim)
 
 
 def padded(f,x,h,d,w,height,depth,mat,lean=0,piping=True):
@@ -304,7 +363,7 @@ def dining():
         for side in (-1,1):
             for h in np.arange(.679,1.067,.049).tolist():
                 pipe(f(x+side*.17,h,d-.21),f(x+side*.17,h,d-.157),.007,BRASS,8)
-    checked_export(107,lambda m,x,z,h:(abs(x+7.19)<.68)&(abs(z-6.394)<.34)&(h<1.21))
+    checked_export(107,lambda m,x,z,h:(abs(x+7.19)<.68)&(abs(z-6.394)<.34)&(h<1.21),revise=dining_trim)
 
 
 def strip_old_wash_walls(raw, parts):
@@ -313,6 +372,12 @@ def strip_old_wash_walls(raw, parts):
     xyz = raw[:,:3]*(-1.,1.,-1.)
     out=[]
     for m,idx in parts:
+        if m==64:
+            # Pantry side is enamel, dining side continues the walnut dado.
+            x,h,d=xyz[idx].mean(1).T
+            walnut=(x>-9.804)&(x<-9.60)&(d>6.68)&(d<8.59)&(h<2.62)
+            if walnut.any():out.append((WAL,idx[walnut]))
+            idx=idx[~walnut]
         if m in (OAK,WAL,HONEY,120,IVORY,124,143):
             tri=xyz[idx]
             lo=tri.min(axis=1)
@@ -468,6 +533,24 @@ def dressing_room():
     for t in angles(4):
         turned(boss+(Y*sin(t)+Z*cos(t))*.034,X,[(0,.02),(.01,.028),(.019,.011)],SAGE,14)
     turned(boss,X,[(0,.021),(.019,.018),(.023,.011)],BRASS,16)
+    # Opal schoolhouse pendants, with separate mirror lamps for the face.
+    # Positions match AnzuLamps::House and the reflection plane at x=10.324.
+    for x,d in ((6.684,.85),(8.883,1.021)):
+        p=room(x,d,2.717)
+        turned(p,Z,[(.293,.038),(.432,.023),(1.11,.019),(1.152,.043),(1.176,.048),
+                    (1.191,.097),(1.214,.129),(1.226,.133)],BRASS,24)
+        turned(p,Z,[(.009,.022),(.026,.069),(.046,.121),(.079,.151),(.115,.164),
+                    (.181,.166),(.241,.132),(.283,.078),(.322,.058)],81,36)
+        torus(p+Z*.129,Z,.166,.0041,BRASS,32)
+        turned(p,Z,[(.287,.082),(.301,.083),(.317,.062),(.348,.058),(.369,.03)],BRASS,24)
+        turned(p,Z,[(0,.013),(.019,.036),(.028,.039)],BRASS,20)
+    for s in (-1,1):
+        u=c+s*.563
+        p=mirror(u,1.871,.109)
+        bend([mirror(u,1.792,.0),mirror(u,1.792,.079),p-Z*.055,p],Y,.014,BRASS)
+        turned(p,Z,[(0,.023),(.02,.039),(.034,.048),(.039,.048)],BRASS,24)
+        turned(p,Z,[(.035,.041),(.051,.061),(.089,.071),(.152,.073),(.184,.054),(.201,.031),(.208,.009)],81,24)
+        torus(p+Z*.048,Z,.062,.003,BRASS,24)
     # A woven runner leaves the timber threshold and the mirror feet clear.
     for extra,h,k in ((.0,.011,MAROON),(.046,.014,PAPER),(.063,.017,MAROON),(.105,.020,SAGE)):
         bar(Vec((-9.88+extra,1.069,h)),Vec((-5.54-extra,1.069,h)),.005,.789-2*extra,Z,k,.001)
@@ -514,7 +597,7 @@ def dining_wall():
             pipe(f(x,.18,.231),f(x,.062,.386),.049,CAST,16)
     wash_walls()
     dressing_room()
-    checked_export(120,revise=strip_old_wash_walls)
+    checked_export(120,revise=lambda raw,parts: rear_reveals(*strip_old_wash_walls(raw,parts),True))
 
 
 def wash_fixtures(raw, parts):
@@ -529,7 +612,12 @@ def wash_fixtures(raw, parts):
         cx,cz,ch=(v[idx].mean(1) for v in (x,z,h))
         remove=np.zeros(len(idx),dtype=bool)
         if m in (98,130,131):
-            remove|=cx < -11.887
+            # Replace all old blue tiles, in particular those crossing the tub window.
+            remove[:]=True
+        if m in (63,94,97,121,133):
+            tx=x[idx]
+            tz=z[idx]
+            remove|=(tx.min(1)>-5.82)&(tx.max(1)<-5.26)&(tz.min(1)>2.58)&(tz.max(1)<3.93)&(h[idx].min(1)>1.232)
         if m in (94,97,129,IVORY):
             remove|=(cz>2.96)&(cz<3.36)&(cx< -13.26)&(ch>.89)
         if m==129:
@@ -559,41 +647,7 @@ def wash_fixtures(raw, parts):
 
 def washroom():
     start()
-    def panel(x1,x2,d1,d2,b,t,m,bevel=.002):
-        y=14.-(d1+d2)*.5
-        bar(Vec((x1+4.,y,(b+t)*.5)),Vec((x2+4.,y,(b+t)*.5)),t-b,d2-d1,Z,m,bevel)
-    # The existing upper-storey planks continue beneath both wet rooms.
-    panel(-14.89,-12.448,.103,3.074,.001,.027,97)
-    panel(-12.265,-5.16,.106,6.353,.001,.027,97)
-    local_rng=random.Random(51)
-    def tiles(axis,plane,a,b,window=False):
-        count=max(1,round((b-a)/.19))
-        step=(b-a)/count
-        for row in range(8):
-            h=.227+.180*row
-            for col in range(count):
-                l=a+step*col+.002
-                r=l+step-.004
-                if window and l< -13.392 and r> -14.698:
-                    if h>.884:
-                        continue
-                    top=min(.875,h+.176)
-                else:
-                    top=h+.176
-                mat=local_rng.choice((98,130,131,131))
-                if axis=='x':
-                    panel(plane-.012,plane+.012,l,r,h,top,mat,.002)
-                else:
-                    panel(l,r,plane-.012,plane+.012,h,top,mat,.002)
-    tiles('x',-14.878,.112,3.068)
-    tiles('z',.124,-14.866,-12.475,True)
-    tiles('z',3.054,-14.866,-13.895)
-    tiles('z',3.054,-12.546,-12.472)
-    for x in (-12.482,-12.238):
-        tiles('x',x,.115,.725)
-        tiles('x',x,2.075,3.066 if x< -12.36 else 6.378)
-    tiles('z',.124,-12.222,-11.887)
-    # The sole window occupies the actual opening in the exterior wall.
+    # Vanity sash in the small washroom. The adjoining bath uses the shell's sash.
     f=Wall(-Y,-14.)
     x=10.044
     f.across(-x-.524,-x+.524,1.544,0,.01,1.034,132,.001)
@@ -620,7 +674,7 @@ def leaf(model):
         edged(f,-.896*side,.923,.047,.055,.094,.016,BRASS,.018)
         pipe(f(-.896*side,.929,.054),f(-.896*side,.929,.06),.009,RECESS)
         f.jamb(-.896*side,.903,.931,.061,.002,.006,RECESS)
-    checked_export(model)
+    checked_export(model,revise=pantry_door if model==127 else None)
 
 
 def heritage():
@@ -710,6 +764,9 @@ def ishikawa():
     checked_export(87)
 
 
+roomkit=root/'Tools'/'YamateRooms.py'
+exec(compile(roomkit.read_text(encoding='utf-8-sig'),str(roomkit),'exec'))
+
 machine()
 shelves()
 salon()
@@ -754,7 +811,7 @@ def bedrooms():
                 g.across(u-1.028,u+1.028,.243,.004,.019,.052,wood)
                 for k in (-1,1):
                     pipe(g(u+k*.974,.248,.01),g(u+k*.974,.248,.024),.017,BRASS,16)
-        checked_export(id)
+        checked_export(id,revise=bedroom_trim if id==111 else None)
 
 
 def kitchen():
@@ -793,7 +850,7 @@ def kitchen():
             bar(p+u*.086+Z*.049,p+u*.18+Z*.049,.016,.018,Z,IRON)
             pipe(p+u*.171+Z*.022,p+u*.171+Z*.048,.009,IRON)
         turned(p-X*.283+Z*.012,Z,[(0,.046),(.014,.046),(.018,.034),(.042,.034)],CHROME,24)
-    checked_export(108)
+    checked_export(108,revise=kitchen_trim)
 
 
 def face_hall_rug(buf, triangles):

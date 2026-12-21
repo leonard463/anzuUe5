@@ -1,4 +1,5 @@
 #include "AnzuGameMode.h"
+#include "AnzuVending.h"
 #include "AnzuPair.h"
 #include "AnzuMenu.h"
 #include "AnzuGuide.h"
@@ -28,7 +29,6 @@
 
 namespace AnzuJourney
 {
-    FString ProgressFile() { return FPaths::ProjectSavedDir()/TEXT("Walks/album.txt"); }
     float Horizontal(float Degrees,int32 W,int32 H)
     {
         return 2.f*FMath::RadiansToDegrees(FMath::Atan(FMath::Tan(FMath::DegreesToRadians(Degrees*.5f))*float(W)/FMath::Max(H,1)));
@@ -55,19 +55,25 @@ void AAnzuWalker::InitJourney()
     Menu->Init(!BootFrame && !ReviewStep);
     if (!ReviewStep && !BootFrame)
     {
+        int32 Requested=Menu->Quality;
+        if (FParse::Value(FCommandLine::Get(),TEXT("AnzuDetail="),Requested) || FParse::Param(FCommandLine::Get(),TEXT("AnzuLite")))
+        {
+            Menu->Quality=FParse::Param(FCommandLine::Get(),TEXT("AnzuLite"))?AnzuGraphics::Integrated:AnzuGraphics::Safe(Requested);
+            Menu->Graphics=AnzuGraphics::FTuning{};
+            Menu->Upscale=AnzuGraphics::Profiles[Menu->Quality].Scaler;
+        }
         SetDetail(Menu->Quality);
-        Lighting=Menu->Weather;
-        Sky();
-        FString Progress;
-        if (FFileHelper::LoadFileToString(Progress,*AnzuJourney::ProgressFile())) Menu->AlbumMask=FCString::Atoi(*Progress)&7;
+        Climate.Read(nullptr);
+        RefreshSky();
     }
     else
     {
         Menu->Quality=Detail;
+        Menu->Graphics=AnzuGraphics::FTuning{};
         Menu->Weather=Lighting;
-        int32 Requested=1;
+        int32 Requested=Detail>=AnzuGraphics::Balanced?AnzuGraphics::Profiles[Detail].Scaler:1;
         FParse::Value(FCommandLine::Get(),TEXT("AnzuUpscale="),Requested);
-        Menu->Upscale=FMath::Clamp(Requested,0,4);
+        Menu->Upscale=FMath::Clamp(Requested,0,6);
         if (FParse::Param(FCommandLine::Get(),TEXT("AnzuEnvironmentReview")))
             Menu->bHardwareRT=FParse::Param(FCommandLine::Get(),TEXT("AnzuHardware"));
         SetDetail(Detail);
@@ -106,6 +112,7 @@ TSharedPtr<FJsonObject> AAnzuWalker::Snapshot() const
     Root->SetBoolField(TEXT("shoes"),!bNoShoes);
     Root->SetBoolField(TEXT("towerOpen"),bSeaside?Map->TowerOpen():bTowerOpen);
     Root->SetNumberField(TEXT("weather"),Lighting);
+    Climate.Write(*Root);
     Root->SetNumberField(TEXT("x"),Where.X);
     Root->SetNumberField(TEXT("y"),Where.Y);
     Root->SetNumberField(TEXT("z"),Where.Z);
@@ -157,8 +164,7 @@ void AAnzuWalker::Restore(TSharedPtr<FJsonObject> Data)
     bOtherNoShoes=!bOtherShoes;
     bUniform=bAnri?bAnriUniform:bAnzuUniform;
     bNoShoes=Data && !Data->GetBoolField(TEXT("shoes"));
-    Lighting=Data?FMath::Clamp(int32(Data->GetNumberField(TEXT("weather"))),0,3):Menu->Weather;
-    Menu->Weather=Lighting;
+    Climate.Read(Data);
     bTowerOpen=Data && Data->GetBoolField(TEXT("towerOpen"));
     OpenDistrict(CapeArea,false);
     Rig->SetAnri(bAnri);
@@ -180,7 +186,6 @@ void AAnzuWalker::Restore(TSharedPtr<FJsonObject> Data)
         Command(FName(*Data->GetStringField(TEXT("pose"))));
         Mood=Data->GetNumberField(TEXT("mood"));
     }
-    Rest->Album=Menu->AlbumMask;
     Figure->SetVisibility(true);
     Rig->SetMood(Mood);
     UpdateView();
@@ -196,6 +201,7 @@ void AAnzuWalker::ClearPose()
 void AAnzuWalker::ChangeOutfit()
 {
     if (bSwitchPending || Changing>=0 || Rest->Activity()==TEXT("bath")) return;
+    if (Vending) Vending->End();
     bWardrobe=!bUniform;
     Changing=0;
     Media->Say(bWardrobe?TEXT("uniform"):(bAnri?TEXT("office"):TEXT("alice")));
@@ -220,17 +226,17 @@ void AAnzuWalker::Command(FName Cmd)
     if (Pair && (Cmd==TEXT("idle") || Id.StartsWith(TEXT("pose")) || Cmd==TEXT("jacks") || Cmd==TEXT("bunny"))) LeavePair(false);
     if (Cmd == TEXT("excursion"))
     {
+        if (Vending) Vending->End();
         Passing = 0.f;
         bTravelled = false;
         GetCharacterMovement()->StopMovementImmediately();
     }
     else if (Cmd==TEXT("upscale")) SetDetail(Menu->Quality);
     else if (Cmd==TEXT("quality")) { SetDetail(Menu->Quality); QualityNotice=1.55f; }
-    else if (Cmd==TEXT("weather")) { Lighting=Menu->Weather; Sky(); }
+    else if (Cmd==TEXT("Meditate") && Menu->bCanMeditate && !Climate.Crossing()) OpenTimeGate();
     else if (Cmd==TEXT("switchcharacter")) SwitchCharacter();
     else if (Cmd==TEXT("outfit")) ChangeOutfit();
     else if (Cmd==TEXT("photo")) TogglePhoto();
-    else if (Cmd==TEXT("fullscreen")) Menu->ToggleWindow();
     else if (Cmd==TEXT("exit")) FPlatformMisc::RequestExit(false);
     else if (Cmd==TEXT("title") || Cmd==TEXT("visit"))
     {
@@ -257,7 +263,7 @@ void AAnzuWalker::Command(FName Cmd)
         Mood=FCString::Atoi(*Id.Mid(4));
         Rig->SetMood(Mood);
     }
-    else if (!Rest->Active() && !bRiding)
+    else if (!Vending->Active() && !Rest->Active() && !bRiding)
     {
         if (Cmd==TEXT("bunny") || Cmd==TEXT("hop"))
         {
@@ -304,33 +310,11 @@ void AAnzuWalker::SwitchPhoto(bool bOn,bool bScope)
         UpdateView();
     }
     Menu->bPhoto=bPhoto;
-    Menu->bCanInvite=bPhoto && !bScopeMode && !bAnri;
+    Menu->bCanInvite=!Vending->Active() && bPhoto && !bScopeMode && !bAnri;
 }
 
 void AAnzuWalker::Shutter()
 {
-    const FVector Eye=View->GetComponentLocation();
-    const FVector At=View->GetForwardVector();
-    const FVector Eyes[]={{-2610,-1230,74.4},{-5564,-1570,297.4},{-2615,-2126,52.4}};
-    const FVector Targets[]={{-5590,-1790,1026.4},{-8017,-1689,485.4},{-3195,-2591,129.4}};
-    if (!bSeaside)
-    {
-        auto* PC=CastChecked<APlayerController>(GetController());
-        int32 W,H;
-        PC->GetViewportSize(W,H);
-        for (int32 I=0;I<3;++I)
-        {
-            FVector2D Pixel;
-            if (FVector::Dist(Eye,Eyes[I])<900 && (Targets[I]-Eye).Dot(At)>0 && PC->ProjectWorldLocationToScreen(Targets[I],Pixel)
-                && Pixel.X>0 && Pixel.Y>0 && Pixel.X<W && Pixel.Y<H) Menu->AlbumMask|=1<<I;
-        }
-        Rest->Album=Menu->AlbumMask;
-        if (!ReviewStep && !BootFrame)
-        {
-            IFileManager::Get().MakeDirectory(*FPaths::GetPath(AnzuJourney::ProgressFile()),true);
-            FFileHelper::SaveStringToFile(FString::FromInt(Menu->AlbumMask),*AnzuJourney::ProgressFile());
-        }
-    }
     const auto Dir=FPaths::ProjectSavedDir()/(ReviewStep?TEXT("Review"):TEXT("Photos"));
     IFileManager::Get().MakeDirectory(*Dir,true);
     const FString Name=ReviewStep?TEXT("Capture"):FDateTime::Now().ToString(TEXT("Anzu_%Y%m%d_%H%M%S_%s"));

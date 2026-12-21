@@ -1,4 +1,5 @@
 #include "AnzuMenu.h"
+#include "RHI.h"
 #include "AnzuPair.h"
 #include "AnzuGear.h"
 #include "AnzuGuide.h"
@@ -55,7 +56,7 @@ namespace AnzuMenuUI
 
     bool IsSettings(FName Page)
     {
-        return Page == TEXT("Config") || Page == TEXT("Sound") || Page == TEXT("Display");
+        return Page == TEXT("Config") || Page == TEXT("Sound") || Page == TEXT("Display") || Page == TEXT("Graphics");
     }
 
     FString Root()
@@ -108,7 +109,7 @@ namespace AnzuMenuUI
         TEXT("滑铲 / 蹲下"), TEXT("互动"), TEXT("坐下"), TEXT("躺下"), TEXT("换装"), TEXT("鞋子"),
         TEXT("摄影"), TEXT("拍照"), TEXT("表情与动作"), TEXT("摄影看镜头"), TEXT("俯卧撑"), TEXT("复位"),
         TEXT("望远镜"), TEXT("骑猪 / 投币"), TEXT("花雨"), TEXT("海鸥"), TEXT("海报"), TEXT("对准角色"),
-        TEXT("网格"), TEXT("地图"), TEXT("隐藏"), TEXT("说明"), TEXT("设置"), TEXT("全屏"), TEXT("切换角色")
+        TEXT("网格"), TEXT("地图"), TEXT("隐藏"), TEXT("说明"), TEXT("设置"), TEXT("切换角色")
     };
 }
 
@@ -130,7 +131,7 @@ struct FAnzuMenu::FState
     FString Question;
     int32 PendingValue = 0;
     bool bTitle = false, bTravel = false, bCursor = false, bCursorSet = false;
-    bool bHeld = false, bHaveContinue = false;
+    bool bDial = false, bHeld = false, bHaveContinue = false;
     float SceneTime = 0, Scale = 1, OX = 0, OY = 0, Width = 0, Height = 0, MX = -1, MY = -1;
     int32 Season = 0, SlotPage = 0, PhotoPage = 0, PhotoIndex = 0, ControlsPage = 0;
     int32 Editing = -1, Focus = -1, Hover = -1, Down = -1, Slider = -1;
@@ -145,6 +146,7 @@ struct FAnzuMenu::FState
     void SetVideo(EWindowMode::Type Mode,FIntPoint Size);
     void KeepVideo();
     void DisplayPage();
+    void FieldKit();
     void Backpack();
 
     FDelegateHandle Capture;
@@ -156,10 +158,10 @@ struct FAnzuMenu::FState
     TMap<int32, FData> Slots;
     TMap<int32, TStrongObjectPtr<UTexture2D>> Images;
     const TArray<FKey> Defaults = {
-        EKeys::W, EKeys::S, EKeys::A, EKeys::D, EKeys::SpaceBar, EKeys::LeftShift, EKeys::C, EKeys::U,
+        EKeys::W, EKeys::S, EKeys::A, EKeys::D, EKeys::SpaceBar, EKeys::LeftShift, EKeys::C, EKeys::F,
         EKeys::B, EKeys::Y, EKeys::T, EKeys::G, EKeys::F2, EKeys::Enter, EKeys::Q, EKeys::E, EKeys::P,
         EKeys::R, EKeys::J, EKeys::N, EKeys::K, EKeys::V, EKeys::Z, EKeys::L, EKeys::X, EKeys::M, EKeys::H,
-        EKeys::I, EKeys::O, EKeys::F, EKeys::F6
+        EKeys::I, EKeys::O, EKeys::F6
     };
     TArray<FKey> Bindings, Candidates;
 
@@ -228,8 +230,7 @@ void FAnzuMenu::FState::Initialize()
     Bindings = Defaults;
     const FData ConfigData = Read(Root() / TEXT("settings.json"));
     if (!ConfigData) { return; }
-    ConfigData->TryGetNumberField(TEXT("quality"), M.Quality);
-    ConfigData->TryGetNumberField(TEXT("weather"), M.Weather);
+    if (ConfigData->TryGetNumberField(TEXT("quality"), M.Quality)) M.Upscale=AnzuGraphics::Profiles[AnzuGraphics::Safe(M.Quality)].Scaler;
     ConfigData->TryGetNumberField(TEXT("music"), M.Music);
     ConfigData->TryGetNumberField(TEXT("voice"), M.Voice);
     ConfigData->TryGetNumberField(TEXT("menu"), M.MenuVolume);
@@ -240,15 +241,34 @@ void FAnzuMenu::FState::Initialize()
     ConfigData->TryGetNumberField(TEXT("windowWidth"),WindowSize.X);
     ConfigData->TryGetNumberField(TEXT("windowHeight"),WindowSize.Y);
     M.Sensitivity=FMath::Clamp(M.Sensitivity,.2f,3.f);
-    M.Upscale=FMath::Clamp(M.Upscale,0,4);
-    M.Quality = FMath::Clamp(M.Quality, 0, 2);
-    M.Weather = FMath::Clamp(M.Weather, 0, 3);
+    M.Upscale=FMath::Clamp(M.Upscale,0,6);
+    M.Quality=AnzuGraphics::Safe(M.Quality);
+    for (int32 I=0;I<AnzuGraphics::Options;++I)
+    {
+        int32 V=-1;
+        if (ConfigData->TryGetNumberField(AnzuGraphics::Keys[I],V) && V>=0 && V<=AnzuGraphics::Maxima[I])
+            M.Graphics.Values[I]=V;
+    }
+    int32 Saved=0;
+    if (ConfigData->TryGetNumberField(TEXT("renderScale"),Saved))
+        for (int32 Step:AnzuGraphics::Scales) if (Step==Saved) M.Graphics.Scale=Step;
+    if (ConfigData->TryGetNumberField(TEXT("fpsCap"),Saved))
+        for (int32 Cap:AnzuGraphics::Caps) if (Cap==Saved) M.Graphics.Limit=Cap;
     for (int32 I = 0; I < Defaults.Num(); ++I)
     {
         FString NewKey;
-        if (!ConfigData->TryGetStringField(Defaults[I].ToString(), NewKey)) { continue; }
+        if (!ConfigData->TryGetStringField(Defaults[I]==EKeys::F?FString(TEXT("interactKey")):Defaults[I].ToString(), NewKey)) { continue; }
         const FKey K{FName(*NewKey)};
-        if (K.IsValid()) { Bindings[I] = K; }
+        if (K.IsValid())
+        {
+            // A legacy "F" setting described fullscreen. Migrate the primary action
+            // independently, and keep each key unique when loading an old rebind.
+            const int32 Existing=Bindings.Find(K);
+            const int32 Use=Defaults.Find(EKeys::F);
+            if (Existing==Use && I!=Use) continue;
+            if (Existing>=0) Bindings[Existing]=Bindings[I];
+            Bindings[I]=K;
+        }
     }
 }
 
@@ -257,19 +277,21 @@ void FAnzuMenu::FState::SaveSettings()
     using namespace AnzuMenuUI;
     const FData Data = MakeShared<FJsonObject>();
     Data->SetNumberField(TEXT("quality"), M.Quality);
+    for (int32 I=0;I<AnzuGraphics::Options;++I) Data->SetNumberField(AnzuGraphics::Keys[I],M.Graphics.Values[I]);
+    Data->SetNumberField(TEXT("renderScale"),M.Graphics.Scale);
+    Data->SetNumberField(TEXT("fpsCap"),M.Graphics.Limit);
     Data->SetBoolField(TEXT("showFPS"), M.bShowFPS);
     Data->SetBoolField(TEXT("inlineHardwareRT"), M.bHardwareRT);
     Data->SetNumberField(TEXT("sensitivity"),M.Sensitivity);
     Data->SetNumberField(TEXT("upscale"),M.Upscale);
     Data->SetNumberField(TEXT("windowWidth"),WindowSize.X);
     Data->SetNumberField(TEXT("windowHeight"),WindowSize.Y);
-    Data->SetNumberField(TEXT("weather"), M.Weather);
     Data->SetNumberField(TEXT("music"), M.Music);
     Data->SetNumberField(TEXT("voice"), M.Voice);
     Data->SetNumberField(TEXT("menu"), M.MenuVolume);
     for (int32 I = 0; I < Defaults.Num(); ++I)
     {
-        Data->SetStringField(Defaults[I].ToString(), Bindings[I].ToString());
+        Data->SetStringField(Defaults[I]==EKeys::F?FString(TEXT("interactKey")):Defaults[I].ToString(), Bindings[I].ToString());
     }
     Write(Root() / TEXT("settings.json"), Data);
 }
@@ -294,6 +316,7 @@ void FAnzuMenu::FState::Change(FName Next)
         MapTime = 0.f;
     }
     Page = Next;
+    bDial = false;
 
     Targets.Reset();
     Slots.Reset();
@@ -347,7 +370,8 @@ void FAnzuMenu::FState::Back()
     if (Page == TEXT("Title")) { Execute(TEXT("Quit")); return; }
     if (Page == TEXT("Photo")) { Change(TEXT("Album")); return; }
     if (Page == TEXT("Album") && bTitle) { Change(TEXT("Extra")); return; }
-    if (Page == TEXT("Backpack")) { Change(TEXT("Walk")); return; }
+    if (Page == TEXT("FieldKit")) { Change(TEXT("Walk")); return; }
+    if (Page == TEXT("Meditation") || Page == TEXT("Backpack")) { Change(TEXT("FieldKit")); return; }
     if (Page == TEXT("Map") && bDirectMap) { Change(TEXT("Walk")); return; }
     if (Page == TEXT("Menu") || Page == TEXT("Expression") || Page == TEXT("Pose") || Page == TEXT("Duo"))
     {
@@ -398,6 +422,21 @@ void FAnzuMenu::FState::Execute(FName Command, int32 Value)
     {
         M.Action(Command);
         if (M.PairPose) Change(TEXT("Walk"));
+        return;
+    }
+    if (Command==TEXT("Equipment")) { Change(TEXT("Backpack")); return; }
+    if (Command==TEXT("ClockFace"))
+    {
+        M.TargetHour=(FMath::FloorToInt(M.ClockHour)+1)%24;
+        M.TargetWeather=-1;
+        Change(TEXT("Meditation"));
+        return;
+    }
+    if (Command==TEXT("PrayerWeather")) { M.TargetWeather=FMath::Clamp(Value,-1,2); return; }
+    if (Command==TEXT("DialStep")) { M.TargetHour=(M.TargetHour+24+Value)%24; return; }
+    if (Command==TEXT("BeginMeditation"))
+    {
+        if (M.bCanMeditate) { Change(TEXT("Walk")); M.Action(TEXT("Meditate")); }
         return;
     }
     if (Command==TEXT("Equip") && Value>0 && Value<AnzuGear::Count)
@@ -469,11 +508,22 @@ void FAnzuMenu::FState::Execute(FName Command, int32 Value)
     }
     else if (Command == TEXT("ResetKeys")) { Ask(TEXT("ResetNow"), 0, TEXT("恢复所有默认按键吗？")); }
     else if (Command == TEXT("ResetNow")) { Bindings = Defaults; SaveSettings(); }
-    else if (Command == TEXT("Quality") || Command == TEXT("Weather"))
+    else if (Command == TEXT("Quality") || Command==TEXT("ResetPreset"))
     {
-        if (Command == TEXT("Quality")) { M.Quality = Value; }
-        else { M.Weather = Value; }
-        M.Action(Command);
+        M.ChooseQuality(Value);
+    }
+    else if (Command==TEXT("Option") || Command==TEXT("Scale") || Command==TEXT("LimitFPS"))
+    {
+        if (Command==TEXT("Option"))
+        {
+            const int32 I=Value/10;
+            const int32 V=Value%10;
+            if (I<0 || I>=AnzuGraphics::Options || V<0 || V>AnzuGraphics::Maxima[I]) return;
+            M.Graphics.Values[I]=V==AnzuGraphics::Profiles[M.Quality].Values[I]?-1:V;
+        }
+        else if (Command==TEXT("Scale")) M.Graphics.Scale=Value;
+        else M.Graphics.Limit=Value;
+        M.Action(TEXT("upscale"));
         SaveSettings();
     }
     else if (Command==TEXT("Mode")) { ChooseMode(EWindowMode::Type(Value)); }
@@ -529,17 +579,33 @@ void FAnzuMenu::FState::Step(int32 Dir)
 void FAnzuMenu::FState::Keyboard(APlayerController* PC, float Dt)
 {
     auto Just = [PC](FKey K){ return PC->WasInputKeyJustPressed(K); };
-    if ((Page==TEXT("Walk") || Page==TEXT("Backpack")) && Just(EKeys::Tab))
+    if ((Page==TEXT("Walk") || Page==TEXT("Backpack") || Page==TEXT("FieldKit") || Page==TEXT("Meditation")) && Just(EKeys::Tab))
     {
         M.Media->Sound(TEXT("sub"));
-        Change(Page==TEXT("Walk")?TEXT("Backpack"):TEXT("Walk"));
+        Change(Page==TEXT("Walk")?TEXT("FieldKit"):TEXT("Walk"));
         return;
     }
-    if (Just(EKeys::Escape) || (Page != TEXT("Walk") && Page!=TEXT("Backpack") && Just(EKeys::RightMouseButton)))
+    if (Just(EKeys::Escape) || (Page != TEXT("Walk") && Just(EKeys::RightMouseButton)))
     {
         M.Media->Sound(TEXT("sub"));
         if (Page == TEXT("Walk")) { bTravel = false; Change(TEXT("Menu")); }
         else { Back(); }
+        return;
+    }
+    if (Page==TEXT("FieldKit"))
+    {
+        if (Just(EKeys::Left)||Just(EKeys::Up)) Focus=1;
+        if (Just(EKeys::Right)||Just(EKeys::Down)) Focus=2;
+        if (Just(EKeys::Enter)) Execute(Focus==2?TEXT("ClockFace"):TEXT("Equipment"));
+        return;
+    }
+    if (Page==TEXT("Meditation"))
+    {
+        const bool Inc=Just(EKeys::Right)||Just(EKeys::Up)||Just(EKeys::MouseScrollUp);
+        const bool Dec=Just(EKeys::Left)||Just(EKeys::Down)||Just(EKeys::MouseScrollDown);
+        if (Inc!=Dec) Execute(TEXT("DialStep"),Inc?1:-1);
+        if (Just(EKeys::W)) M.TargetWeather=(M.TargetWeather+2)%4-1;
+        if (Just(EKeys::Enter)) Execute(TEXT("BeginMeditation"));
         return;
     }
     if (Editing >= 0)
@@ -577,7 +643,7 @@ void FAnzuMenu::FState::Keyboard(APlayerController* PC, float Dt)
     }
     if (AnzuMenuUI::IsSettings(Page) && Just(EKeys::Tab))
     {
-        Change(Page == TEXT("Config") ? TEXT("Sound") : Page == TEXT("Sound") ? TEXT("Display") : TEXT("Config"));
+        Change(Page == TEXT("Config") ? TEXT("Sound") : Page == TEXT("Sound") ? TEXT("Graphics") : Page==TEXT("Graphics") ? TEXT("Display") : TEXT("Config"));
         return;
     }
     if (!bTitle && Page != TEXT("Save") && Page != TEXT("Load") && Page != TEXT("Album") && Page != TEXT("Photo"))
@@ -636,6 +702,20 @@ void FAnzuMenu::FState::Pointer(APlayerController* PC)
     MX = PX;
     MY = PY;
     bHeld = PC->IsInputKeyDown(EKeys::LeftMouseButton);
+    if (Page==TEXT("Meditation") && Scale>0.f)
+    {
+        const float X=(MX-OX)/Scale-467.f, Y=(MY-OY)/Scale-356.f;
+        const float R=X*X+Y*Y;
+        if (PC->WasInputKeyJustPressed(EKeys::LeftMouseButton) && R<149.f*149.f) bDial=true;
+        if (bDial)
+        {
+            if (MX>=0 && MY>=0 && R>64.f)
+                M.TargetHour=(24+FMath::RoundToInt(FMath::Atan2(X,-Y)*12.f/UE_PI))%24;
+            Down=Hover=-1;
+            bDial=bHeld;
+            return;
+        }
+    }
     int32 At = -1;
     for (int32 I = Targets.Num() - 1; I >= 0; --I)
     {
@@ -686,9 +766,23 @@ void FAnzuMenu::FState::Pointer(APlayerController* PC)
 
 void FAnzuMenu::Init(bool bShowTitle)
 {
+    if (GRHIDeviceIsIntegrated || GMaxRHIFeatureLevel<ERHIFeatureLevel::SM6)
+    {
+        Quality=AnzuGraphics::Integrated;
+        Upscale=AnzuGraphics::Profiles[Quality].Scaler;
+    }
     State = MakeShared<FState>(*this);
     State->Initialize();
     State->Change(bShowTitle ? TEXT("Title") : TEXT("Walk"));
+}
+
+void FAnzuMenu::ChooseQuality(int32 Id)
+{
+    Quality=AnzuGraphics::Safe(Id);
+    Graphics=AnzuGraphics::FTuning{};
+    Upscale=AnzuGraphics::Profiles[Quality].Scaler;
+    Action(TEXT("quality"));
+    State->SaveSettings();
 }
 
 bool FAnzuMenu::Tick(APlayerController* PC, float Dt)
@@ -897,15 +991,12 @@ void FAnzuMenu::FState::Title()
 {
     using namespace AnzuMenuUI;
     Cover();
-    const float Alpha = FMath::SmoothStep(10.f, 12.f, SceneTime);
     Button(TEXT("title_start"), TEXT("Start"));
     Button(TEXT("title_continue"), TEXT("Restore"), -1, false, bHaveContinue);
     Button(TEXT("title_load"), TEXT("Load"));
     Button(TEXT("title_extra"), TEXT("Extra"));
     Button(TEXT("title_config"), TEXT("Config"));
     Button(TEXT("title_exit"), TEXT("Quit"));
-    const FLinearColor Night(1,.95f,.8f);
-    Text(TEXT("v0.0.5"), {400,689,480,20}, 12, FMath::Lerp(Season == 2 ? Night : Ink, Season == 1 ? Night : Ink, Alpha));
 }
 
 void FAnzuMenu::FState::Side()
@@ -1174,22 +1265,12 @@ void FAnzuMenu::FState::KeepVideo()
     M.Action(TEXT("upscale"));
 }
 
-void FAnzuMenu::ToggleWindow()
-{
-    auto& S=*State;
-    S.ReadVideo();
-    S.ChooseMode(S.SavedMode==EWindowMode::Windowed?EWindowMode::WindowedFullscreen:EWindowMode::Windowed);
-    S.SetVideo(S.SelectedMode,S.SelectedSize);
-    S.KeepVideo();
-}
-
 void FAnzuMenu::FState::DisplayPage()
 {
     using namespace AnzuMenuUI;
     const TCHAR* const Modes[] = {TEXT("全屏"), TEXT("无边框全屏"), TEXT("窗口化")};
-    const TCHAR* const Tiers[] = {TEXT("High"), TEXT("Ultra"), TEXT("Cinematic")};
-    const TCHAR* const Skies[] = {TEXT("晴天"), TEXT("阴天"), TEXT("夕阳"), TEXT("夜晚")};
-    const TCHAR* const Scalers[] = {TEXT("TSR"), TEXT("DLSS 质量"), TEXT("DLSS 均衡"), TEXT("DLSS 性能"), TEXT("DLAA")};
+    using namespace AnzuGraphics;
+    const TCHAR* const Scalers[] = {TEXT("TSR"), TEXT("DLSS 质量"), TEXT("DLSS 均衡"), TEXT("DLSS 性能"), TEXT("DLAA"), TEXT("TAA"), TEXT("FXAA")};
     auto Caption = [this](const TCHAR* Name, float Y)
     {
         Text(Name, {222,Y,166,33}, 16, Ink, -1);
@@ -1207,38 +1288,85 @@ void FAnzuMenu::FState::DisplayPage()
         const float Step = 668.f / Count;
         return FRect{402+Step*Index,Y,Step-12,33};
     };
-    Caption(TEXT("画质预设"),218);
-    for (int32 I=0; I<3; ++I)
+    if (Page==TEXT("Graphics"))
     {
-        Option(Tiers[I],Cell(I,3,218),TEXT("Quality"),I,I==M.Quality);
-    }
-    Caption(TEXT("天气"),259);
-    for (int32 I=0; I<4; ++I)
-    {
-        Option(Skies[I],Cell(I,4,259),TEXT("Weather"),I,I==M.Weather);
-    }
-    Caption(TEXT("抗锯齿与超分辨率"),300);
-    if (M.bDLSS)
-    {
-        for (int32 I=0; I<5; ++I)
+        Caption(TEXT("画质预设"),218);
+        for (int32 I=0;I<AnzuGraphics::Count;++I)
         {
-            Option(Scalers[I],Cell(I,5,300),TEXT("Scaler"),I,I==M.Upscale);
+            const int32 Id=AnzuGraphics::Order[I];
+            Option(AnzuGraphics::Names[Id],Cell(I,AnzuGraphics::Count,218),TEXT("Quality"),Id,Id==M.Quality);
         }
+        const int32 BaseMode=Profiles[M.Quality].Scaler;
+        const bool bCustom=M.Graphics.Custom() || M.Upscale!=(M.bDLSS || !IsDLSS(BaseMode)?BaseMode:0);
+        Text(Descriptions[M.Quality],{223,254,791,31},14,Sage,-1);
+        Fill({196,289,888,1},Gold);
+        Caption(TEXT("内部渲染比例"),299);
+        if (IsDLSS(M.Upscale))
+        {
+            Text(TEXT("由 DLSS / DLAA 控制，可在「显示」切换抗锯齿方式"),{402,299,656,33},15,Ink,-1);
+        }
+        else
+        {
+            for (int32 I=0;I<UE_ARRAY_COUNT(Scales);++I)
+            {
+                const int32 N=Scales[I];
+                const FString Name=N?FString::Printf(TEXT("%d%%"),N):FString(TEXT("自动"));
+                Option(Name,Cell(I,UE_ARRAY_COUNT(Scales),299),TEXT("Scale"),N,N==M.Graphics.Scale);
+            }
+        }
+        static const TCHAR* OptionLabels[]={TEXT("全局光照"),TEXT("反射与镜面"),TEXT("阴影"),TEXT("纹理细节"),TEXT("植被与视距"),TEXT("云雾、雨及水景")};
+        static const TCHAR* Choices[][5]={
+            {TEXT("关闭"),TEXT("基础"),TEXT("高"),TEXT("超高"),TEXT("电影")},
+            {TEXT("关闭"),TEXT("屏幕空间"),TEXT("高"),TEXT("超高"),TEXT("电影")},
+            {TEXT("关闭"),TEXT("低"),TEXT("高"),TEXT("超高"),TEXT("电影")},
+            {TEXT("节省显存"),TEXT("低"),TEXT("标准"),TEXT("精细")},
+            {TEXT("最简"),TEXT("近景"),TEXT("中景"),TEXT("完整")},
+            {TEXT("最简"),TEXT("基础"),TEXT("高"),TEXT("完整")}
+        };
+        for (int32 I=0;I<AnzuGraphics::Options;++I)
+        {
+            const float Y=337.f+36.f*I;
+            Caption(OptionLabels[I],Y);
+            const int32 Value=M.Graphics.Get(M.Quality,AnzuGraphics::EOption(I));
+            for (int32 J=0;J<=Maxima[I];++J)
+                Option(Choices[I][J],Cell(J,Maxima[I]+1,Y),TEXT("Option"),10*I+J,J==Value);
+        }
+        Fill({196,553,888,1},Gold);
+        const int32 Limit=M.Graphics.Limit<0?Profiles[M.Quality].FPS:M.Graphics.Limit;
+        const FString Cap=Limit?FString::Printf(TEXT("上限 %d FPS"),Limit):FString(TEXT("不限帧"));
+        Text(FString::Printf(TEXT("%s%s    %s   %.0f%%     %s"),AnzuGraphics::Names[M.Quality],
+            bCustom?TEXT(" · 自定义"):TEXT(""),Scalers[M.Upscale],M.Graphics.ActualScale,*Cap),{222,569,594,39},15,Ink,-1);
+        Option(TEXT("恢复本档默认值"),{833,571,226,36},TEXT("ResetPreset"),M.Quality,false);
+        return;
     }
-    else { Text(TEXT("TSR    当前设备未启用 NVIDIA DLSS"), {402,300,656,33}, 15, Ink, -1); }
+    Caption(TEXT("帧率上限"),218);
+    for (int32 I=0;I<UE_ARRAY_COUNT(Caps);++I)
+    {
+        const int32 N=Caps[I];
+        const FString Name=N<0?FString(TEXT("随预设")):N?FString::FromInt(N):FString(TEXT("不限"));
+        Option(Name,Cell(I,UE_ARRAY_COUNT(Caps),218),TEXT("LimitFPS"),N,N==M.Graphics.Limit);
+    }
+    Caption(TEXT("抗锯齿与超分辨率"),259);
+    constexpr int32 ScalerOrder[]={6,5,0,1,2,3,4};
+    const int32 Available=M.bDLSS?7:3;
+    for (int32 I=0;I<Available;++I)
+    {
+        const int32 Mode=ScalerOrder[I];
+        Option(Scalers[Mode],Cell(I,Available,259),TEXT("Scaler"),Mode,Mode==M.Upscale);
+    }
 
-    Caption(TEXT("硬件光线追踪"),341);
-    Text(TEXT("显示实时帧率"),{736,341,148,33},16,Ink,-1);
+    Caption(TEXT("硬件光线追踪"),300);
+    Caption(TEXT("显示实时帧率"),341);
     for (int32 I=0; I<2; ++I)
     {
         const TCHAR* Label = I ? TEXT("关") : TEXT("开");
-        if (M.bRTSupported)
+        if (M.bRTSupported && M.UsesLumen())
         {
-            Option(Label,{402+I*89.f,341,77,33},TEXT("HardwareRT"),1-I,M.bHardwareRT==(I==0));
+            Option(Label,Cell(I,2,300),TEXT("HardwareRT"),1-I,M.bHardwareRT==(I==0));
         }
-        Option(Label,{892+I*89.f,341,77,33},TEXT("ShowFPS"),1-I,M.bShowFPS==(I==0));
+        Option(Label,Cell(I,2,341),TEXT("ShowFPS"),1-I,M.bShowFPS==(I==0));
     }
-    if (!M.bRTSupported) { Text(TEXT("当前设备不可用"),{402,341,281,33},15,Ink,-1); }
+    if (!M.bRTSupported || !M.UsesLumen()) Text(M.bRTSupported?TEXT("需先开启全局光照或高档反射"):TEXT("当前设备不可用"),{402,300,651,33},15,Ink,-1);
     Fill({196,383,888,1},Gold);
     Caption(TEXT("显示模式"),393);
     for (int32 I=0; I<3; ++I)
@@ -1300,10 +1428,11 @@ void FAnzuMenu::FState::Config()
         Text(Name,{X,137,140,32},19,Color);
         Text(Sub,{X,169,140,13},8.5f,Color);
     };
-    Tab(404,TEXT("Config"),TEXT("操作"),TEXT("CONTROLS"));
-    Tab(570,TEXT("Sound"),TEXT("声音"),TEXT("SOUND"));
-    Tab(736,TEXT("Display"),TEXT("显示"),TEXT("DISPLAY"));
-    if (Page==TEXT("Display")) { DisplayPage(); return; }
+    Tab(321,TEXT("Config"),TEXT("操作"),TEXT("CONTROLS"));
+    Tab(487,TEXT("Sound"),TEXT("声音"),TEXT("SOUND"));
+    Tab(653,TEXT("Graphics"),TEXT("画质"),TEXT("GRAPHICS"));
+    Tab(819,TEXT("Display"),TEXT("显示"),TEXT("DISPLAY"));
+    if (Page==TEXT("Display") || Page==TEXT("Graphics")) { DisplayPage(); return; }
 
     auto Level = [this](const TCHAR* Name, int32 Index, float Y, float Fraction, int32 Percent)
     {
@@ -1445,13 +1574,13 @@ void FAnzuMenu::FState::Help()
     auto K = [&](int32 I){ return KeyName(Bindings[I]); };
     const FString Walk = K(0) + K(2) + K(1) + K(3);
     const TArray<FString> Left = {
-        TEXT("Esc 菜单    Tab 背包，左键装备或卸下"),
+        TEXT("Esc 菜单    Tab 散步手册，装备或冥想"),
         FString(TEXT("方向键 / ")) + Walk + TEXT("   移动，滚轮拉近"),
         K(5) + TEXT("   奔跑，") + K(4) + TEXT("   跳跃 / 二段跳"),
         K(6) + TEXT("   下蹲 / 滑铲"),
         K(7) + TEXT("   开关门、互动、传送、入座和泡澡"),
         K(8) + TEXT(" / ") + K(9) + TEXT("   坐下 / 躺下，移动起身"),
-        K(10) + TEXT(" / ") + K(11) + TEXT("   换装 / 鞋子     ") + K(30) + TEXT("   切换角色"),
+        K(10) + TEXT(" / ") + K(11) + TEXT("   换装 / 鞋子     ") + K(29) + TEXT("   切换角色"),
         K(14) + TEXT("   表情、兔子跳、开合跳"),
         K(16) + TEXT("   俯卧撑，移动取消动作"),
         K(19) + TEXT("   户外骑猪或下地，池边投币"),
@@ -1461,15 +1590,15 @@ void FAnzuMenu::FState::Help()
     const TArray<FString> Right = {
         TEXT("骑猪跟随镜头，按住右键环视"),
         K(5) + TEXT(" 冲刺，") + K(4) + TEXT(" 三段跳，") + K(6) + TEXT(" 刹车"),
-        TEXT("右键取帽 / 经济学书，左键投向喷泉看纪念图"),
+        TEXT("右键取帽 / 经济学书，左键抛出"),
         TEXT("抛向路灯或灯塔可切换昼夜"),
         K(12) + TEXT("   摄影，") + K(13) + TEXT("   保存照片"),
         K(15) + TEXT(" 看镜头，滚轮变焦，") + K(8) + TEXT(" 双人合照"),
         K(4) + TEXT(" / ") + K(6) + TEXT("   升降，") + K(17) + TEXT("   恢复机位"),
         K(23) + TEXT(" / ") + K(24) + TEXT("   对准人物 / 九宫格"),
-        TEXT("拍教堂外景、祭坛和树，解锁绘本"),
+        TEXT("绘本树下可阅读，拍照可保存到相册"),
         K(25) + TEXT(" / ") + K(28) + TEXT("   地图 / 设置"),
-        K(26) + TEXT(" / ") + K(29) + TEXT("   隐藏提示 / 全屏"),
+        K(26) + TEXT("   隐藏提示     F3   切换画质"),
         K(27) + TEXT("   操作说明，") + K(22) + TEXT("   查看海报")
     };
     for (int32 I = 0; I < Left.Num(); ++I)
@@ -1518,10 +1647,6 @@ void FAnzuMenu::FState::Map()
         Slip({Mode ? 174.f : 2.f,Row+6,Stop.Width+8,42}, {L.X+Stop.Width*.5f,L.Y+17+Lift});
         ++Id;
     }
-    const int32 Mask = M.AlbumMask & 7;
-    const int32 Count = (Mask & 1)+((Mask>>1)&1)+((Mask>>2)&1);
-    Text(FString::Printf(TEXT("%d / 3"),Count), {654,611,68,31},15,AnzuMenuUI::Ink);
-    if (Mask == 7) { Text(TEXT("绘本已解锁"), {732,611,129,31},14,AnzuMenuUI::Sage,-1); }
     const bool bOver = bChoosing && Hit({1056,601,134,44},TEXT("Back"));
     Slip({450,bOver ? 60.f : 0.f,150,60}, {1123,623});
 }
@@ -1590,13 +1715,15 @@ void FAnzuMenu::FState::Passage()
     }
 }
 
+#include "AnzuMeditation.inl"
+
 void FAnzuMenu::FState::Backpack()
 {
     using namespace AnzuMenuUI;
     const int32 Item=M.Equipment[M.bAnri?1:0];
     Canvas->DrawRect(FLinearColor(.038f,.023f,.014f,.34f),0,0,Width,Height);
     Art(TEXT("Gear/paper"),{250,142,780,435});
-    Text(TEXT("散步背包"),{335,170,172,47},32,Ink,-1);
+    Text(TEXT("随身装备"),{335,170,172,47},32,Ink,-1);
     Text(TEXT("WALKING  KIT"),{337,215,173,17},12,Gold,-1);
     Text(M.bAnri?TEXT("杏璃   /   左手"):TEXT("杏铃   /   左手"),{639,180,178,35},17,Ink,1);
     Text(AnzuGear::Entries[Item].Name,{825,180,103,35},20,Sage);
@@ -1618,7 +1745,7 @@ void FAnzuMenu::FState::Backpack()
     }
 
     Text(Preview?AnzuGear::Entries[Preview].Detail:TEXT("悬停查看效果，左键装备"),{291,475,505,35},18,Ink,-1);
-    Text(TEXT("左键装备或卸下    ·    Tab / Esc 关闭"),{291,514,515,24},15,Gold,-1);
+    Text(TEXT("左键装备或卸下    ·    Esc 返回    ·    Tab 关闭"),{291,514,515,24},15,Gold,-1);
     if (Item)
     {
         const FRect Stow{837,482,150,46};
@@ -1639,6 +1766,7 @@ void FAnzuMenu::FState::DrawPage()
     if (Page == TEXT("Title")) { Title(); }
     else if (Page == TEXT("Extra")) { Extra(); }
     else if (Page == TEXT("Menu")) { Side(); }
+    else if (Page==TEXT("FieldKit") || Page==TEXT("Meditation")) { FieldKit(); }
     else if (Page == TEXT("Backpack")) { Backpack(); }
     else if (Page == TEXT("Expression") || Page == TEXT("Pose") || Page == TEXT("Duo")) { Selector(); }
     else if (Page == TEXT("Save") || Page == TEXT("Load")) { Cards(); }

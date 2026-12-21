@@ -1,6 +1,7 @@
 param(
+    [switch]$RefreshCity,
     [string]$EngineRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\unreal')),
-    [ValidateSet('Doctor','Editor','Scenery','Look','Materials','Geometry','House','Street','Media','Assets','Facades','Weathering','Review','Controls','Play','Package')][string]$Task='Doctor'
+    [ValidateSet('Doctor','Editor','Scenery','Look','Materials','Geometry','House','Street','City','Climate','Mirrors','Media','Assets','Facades','Weathering','Review','Controls','Vending','Play','Package')][string]$Task='Doctor'
 )
 $ErrorActionPreference='Stop'
 $project=(Resolve-Path -LiteralPath "$PSScriptRoot\..").Path
@@ -14,7 +15,7 @@ $compiler=if(Test-Path -LiteralPath $vswhere){& $vswhere -products '*' -latest -
 $kits=(Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots' -ErrorAction SilentlyContinue).KitsRoot10
 $windowsKit=if($kits){Get-ChildItem -Path "$kits\Include\10.*\um\Windows.h" -ErrorAction SilentlyContinue|Sort-Object FullName -Descending|Select-Object -First 1 -ExpandProperty FullName}
 $scene=Get-Content -LiteralPath "$project\Content\AnzuData\scene.json" -Raw -Encoding UTF8 | ConvertFrom-Json
-[pscustomobject]@{Version=$scene.version;Nodes=$scene.nodes.Count;Engine=$engine;MSVC=$compiler;WindowsSDK=$windowsKit;Project=$file}|Format-List
+[pscustomobject]@{Nodes=$scene.nodes.Count;Engine=$engine;MSVC=$compiler;WindowsSDK=$windowsKit;Project=$file}|Format-List
 if($Task -eq 'Doctor'){return}
 if(!$engine){throw "Install Unreal Engine 5 in $EngineRoot first."}
 if(!$compiler -or !$windowsKit){throw 'MSVC x64 and the Windows SDK are needed. See Tools\SetupBuildTools.ps1.'}
@@ -36,6 +37,24 @@ function Invoke-AnzuEditorJob([string]$Step,[string[]]$Options){
 & "$batch\Build.bat" AnzuUE5Editor Win64 Development "-Project=$file" -WaitMutex -NoUBTMakefiles -ForceHeaderGeneration -NoHotReloadFromIDE -MaxParallelActions=3
 if($LASTEXITCODE -ne 0){throw 'AnzuUE5Editor compilation failed'}
 if($Task -eq 'Editor'){return}
+function Update-AnzuClimate {
+    $mutex=[Threading.Mutex]::new($false,'Local\AnzuUE5YamateClimate')
+    try {
+        try {$acquired=$mutex.WaitOne(240000)} catch [Threading.AbandonedMutexException] {$acquired=$true}
+        if(!$acquired){throw 'Timed out waiting for the weather material writer'}
+        Invoke-AnzuEditorJob 'Climate' @('-run=AnzuBake','-AnzuClimate')
+        if(!(Select-String -LiteralPath "$log\Climate.log" -SimpleMatch 'Yamate water response ready' -Quiet)){throw 'Wet materials incomplete'}
+        if(Select-String -LiteralPath "$log\Climate.log" -Pattern 'Failed to compile Material|invalid parameter None' -Quiet){
+            # An older graph can warn on load before the commandlet repairs it.
+            Invoke-AnzuEditorJob 'ClimateCheck' @('-run=AnzuBake','-AnzuClimate')
+            if(Select-String -LiteralPath "$log\ClimateCheck.log" -Pattern 'Failed to compile Material|invalid parameter None' -Quiet){throw 'Weather shader failure'}
+        }
+    } finally {
+        if($acquired){$mutex.ReleaseMutex()}
+        $mutex.Dispose()
+    }
+}
+if($Task -eq 'Climate'){Update-AnzuClimate;return}
 function Get-AnzuAssetCount([string]$Folder,[string]$Pattern){
     return (Get-ChildItem -LiteralPath "$project\Content\Anzu\$Folder" -Filter $Pattern -ErrorAction SilentlyContinue|Measure-Object).Count
 }
@@ -71,8 +90,7 @@ if($Task -in @('Scenery','Materials','Assets') -or !(Test-Path "$project\Content
     if(!(Select-String -LiteralPath "$log\Meadow.log" -SimpleMatch 'Anzu meadow trail ready' -Quiet)){throw 'Meadow material generation failed'}
 }
 if($Task -eq 'Scenery'){return}
-if ($Task -eq 'Weathering' -and !$applyLook){return}
-if($applyLook -or $Task -eq 'Look' -or !(Test-Path "$project\Content\Anzu\Materials\M_IzuJune.uasset") -or !(Test-Path "$project\Content\Anzu\Materials\M_CascadeSheet.uasset")){
+if($applyLook -or $Task -in @('Look','Weathering') -or !(Test-Path "$project\Content\Anzu\Materials\M_IzuJune.uasset") -or !(Test-Path "$project\Content\Anzu\Materials\M_CascadeSheet.uasset")){
     $python=$env:ANZU_NUMPY_PYTHON
     if(!$python){$python=Join-Path ([IO.Path]::GetPathRoot($project)) 'blender-5.2.5-windows-x64\5.2\python\bin\python.exe'}
     & $python -B "$PSScriptRoot\BakeBasin.py"
@@ -82,7 +100,7 @@ if($applyLook -or $Task -eq 'Look' -or !(Test-Path "$project\Content\Anzu\Materi
     Invoke-AnzuEditorJob 'Look' @('-run=pythonscript',('-script="'+$PSScriptRoot+'\Look.py"'))
     if(!(Select-String -LiteralPath "$log\Look.log" -SimpleMatch 'Anzu look complete' -Quiet)){throw 'Material refresh failed'}
 }
-if($Task -in @('Look','Weathering')){return}
+if($Task -in @('Look','Weathering')){Update-AnzuClimate;return}
 if($Task -eq 'Media' -or !(Test-Path "$project\Content\Anzu\Materials\M_Petals.uasset") -or (Get-AnzuAssetCount 'Sound' 'S_*.uasset') -lt 28 -or (Get-AnzuAssetCount 'Sound' 'S_anri_*.uasset') -lt 14){
     Invoke-AnzuEditorJob 'WalkMedia' @('-run=pythonscript',('-script="'+$PSScriptRoot+'\WalkMedia.py"'))
 }
@@ -90,21 +108,31 @@ if($Task -eq 'Media'){return}
 if($Task -in @('Materials','Assets') -or (Get-AnzuAssetCount 'Materials' 'M_Anri*.uasset') -ne 3 -or (Get-AnzuAssetCount 'Materials' 'Office*.uasset') -ne 4){
     Invoke-AnzuEditorJob 'AnriMaterials' @('-run=pythonscript',('-script="'+$PSScriptRoot+'\AnriMaterials.py"'))
 }
-if($Task -eq 'Materials'){return}
-$facadesReady=(Get-AnzuAssetCount 'Architecture' 'SM_Facade_*.uasset') -eq 6 -and (Get-AnzuAssetCount 'Architecture' 'SM_Detail_*.uasset') -eq 22
+if($Task -eq 'Materials'){Update-AnzuClimate;return}
+if((Get-AnzuAssetCount 'Sound' 'S_vend_*.uasset') -ne 5){
+    Invoke-AnzuEditorJob 'DrinkSound' @('-run=pythonscript',('-script="'+$PSScriptRoot+'\WalkMedia.py"'),'-VendingOnly')
+    if((Get-AnzuAssetCount 'Sound' 'S_vend_*.uasset') -ne 5){throw 'Drink sound import failed'}
+}
+$facadesReady=(Test-Path -LiteralPath "$project\Content\Anzu\Architecture\SM_Furniture_0115.uasset") -and (Get-AnzuAssetCount 'Architecture' 'SM_Envelope_*.uasset') -eq 8 -and (Get-AnzuAssetCount 'Architecture' 'SM_Fenestration_*.uasset') -eq 8 -and (Get-AnzuAssetCount 'Architecture' 'SM_Atelier_*.uasset') -eq 52 -and (Get-AnzuAssetCount 'Architecture' 'SM_Horticulture_*.uasset') -eq 1 -and (Get-AnzuAssetCount 'Architecture' 'SM_Facade_*.uasset') -eq 6 -and (Get-AnzuAssetCount 'Architecture' 'SM_Detail_*.uasset') -eq 22
 if($Task -in @('Facades','Assets') -or !$facadesReady){
     $blender=$env:BLENDER_EXE
     if(!$blender){$blender=Join-Path ([IO.Path]::GetPathRoot($project)) 'blender-5.2.5-windows-x64\blender.exe'}
     $job=Start-Process -FilePath $blender -WindowStyle Hidden -WorkingDirectory $project -PassThru -Wait -ArgumentList @('--background','--factory-startup','--disable-autoexec','--python-exit-code','1','--python',('"'+$PSScriptRoot+'\StreetFacades.py"')) -RedirectStandardOutput "$log\FacadeModeling.txt" -RedirectStandardError "$log\FacadeModelingError.txt"
     if($job.ExitCode -ne 0){throw 'Blender architectural modeling failed'}
+    Invoke-AnzuEditorJob 'DrinkMaterial' @('-run=pythonscript',('-script="'+$PSScriptRoot+'\DrinkMaterial.py"'))
+    if(!(Select-String -LiteralPath "$log\DrinkMaterial.log" -SimpleMatch 'Yamate drink artwork ready' -Quiet)){throw 'Drink artwork failed'}
     Invoke-AnzuEditorJob 'Facades' @('-run=AnzuBake','-AnzuFacades')
-    if((Get-AnzuAssetCount 'Architecture' 'SM_Facade_*.uasset') -ne 6 -or (Get-AnzuAssetCount 'Architecture' 'SM_Detail_*.uasset') -ne 22){throw 'Incomplete facade library'}
+    if(!(Test-Path "$project\Content\Anzu\Textures\T_YamateRunoff.uasset") -or !(Test-Path "$project\Content\Anzu\Materials\M_YamateLeaf.uasset")){
+        Invoke-AnzuEditorJob 'Look' @('-run=pythonscript',('-script="'+$PSScriptRoot+'\Look.py"'))
+        if(!(Select-String -LiteralPath "$log\Look.log" -SimpleMatch 'Anzu look complete' -Quiet)){throw 'Runoff material refresh failed'}
+    }
+    if(!(Test-Path -LiteralPath "$project\Content\Anzu\Architecture\SM_Furniture_0115.uasset") -or (Get-AnzuAssetCount 'Architecture' 'SM_Envelope_*.uasset') -ne 8 -or (Get-AnzuAssetCount 'Architecture' 'SM_Fenestration_*.uasset') -ne 8 -or (Get-AnzuAssetCount 'Architecture' 'SM_Atelier_*.uasset') -ne 52 -or (Get-AnzuAssetCount 'Architecture' 'SM_Horticulture_*.uasset') -ne 1 -or (Get-AnzuAssetCount 'Architecture' 'SM_Facade_*.uasset') -ne 6 -or (Get-AnzuAssetCount 'Architecture' 'SM_Detail_*.uasset') -ne 22){throw 'Incomplete facade library'}
 }
-if($Task -in @('Facades','Assets') -or !(Test-Path "$project\Content\Anzu\Materials\M_HouseReflection.uasset")){
+if($Task -in @('Facades','Assets','Mirrors') -or !(Test-Path "$project\Content\Anzu\Materials\M_HouseReflection.uasset")){
     Invoke-AnzuEditorJob 'HouseReflection' @('-run=pythonscript',('-script="'+$PSScriptRoot+'\HouseReflection.py"'))
     if(!(Select-String -LiteralPath "$log\HouseReflection.log" -SimpleMatch 'Anzu reflection receiver ready' -Quiet)){throw 'Mirror material failed'}
 }
-if($Task -eq 'Facades'){return}
+if($Task -in @('Facades','Mirrors')){return}
 if($Task -eq 'Street'){
     Invoke-AnzuEditorJob 'Street' @('-run=AnzuBake','-AnzuStreetOnly')
     return
@@ -116,6 +144,41 @@ if($Task -eq 'House'){
 if($Task -in @('Geometry','Assets') -or (Get-AnzuAssetCount 'Geometry' 'SM_*.uasset') -ne $static){
     Invoke-AnzuEditorJob 'Geometry' @('-run=AnzuBake')
     if((Get-AnzuAssetCount 'Geometry' 'SM_*.uasset') -ne $static){throw 'Incomplete meshes'}
+}
+$planIndex=Join-Path $project 'Content\AnzuData\Yamate.json'
+$cityReady=Test-Path -LiteralPath $planIndex
+if($cityReady) {
+    $plan=Get-Content -LiteralPath $planIndex -Raw -Encoding UTF8 | ConvertFrom-Json
+    foreach($key in $plan.coats.PSObject.Properties.Name) {
+        if(!(Test-Path -LiteralPath "$project\Content\Anzu\Architecture\MI_Bluff_$key.uasset")){$cityReady=$false;break}
+    }
+    foreach($asset in $plan.library) {
+        if(!(Test-Path -LiteralPath "$project\Content\Anzu\Architecture\$asset.uasset")){$cityReady=$false;break}
+    }
+}
+if($RefreshCity -or $Task -in @('City','Assets') -or !$cityReady){
+    $cityPython=Join-Path ([IO.Path]::GetPathRoot($project)) 'blender-5.2.5-windows-x64\5.2\python\bin\python.exe'
+    $previousPath=$env:PYTHONPATH
+    try {
+        $env:PYTHONPATH="$project\Intermediate\YamatePython"
+        & $cityPython -B "$PSScriptRoot\Yamate\Plan.py" --root "$project"
+        if($LASTEXITCODE -ne 0){throw 'Yamate plan generation failed. See Tools/Yamate/README.md'}
+    } finally { $env:PYTHONPATH=$previousPath }
+    Invoke-AnzuEditorJob 'YamateSurfaces' @('-run=pythonscript',('-script="'+$PSScriptRoot+'\Yamate\Glazes.py"'))
+    if(!(Select-String -LiteralPath "$log\YamateSurfaces.log" -SimpleMatch 'Yamate surfaces ready:' -Quiet)){throw 'Yamate finishes incomplete'}
+    Invoke-AnzuEditorJob 'YamatePlan' @('-run=AnzuBake','-AnzuPlan')
+    if(!(Select-String -LiteralPath "$log\YamatePlan.log" -SimpleMatch 'Anzu geometry saved:' -Quiet)){throw 'Yamate bake incomplete'}
+    Copy-Item -LiteralPath "$project\Intermediate\YamatePlan\Yamate.json" -Destination $planIndex -Force
+    Update-AnzuClimate
+    if($Task -eq 'City'){return}
+}
+else { Update-AnzuClimate }
+if($Task -eq 'Vending'){
+    New-Item -ItemType Directory -Path "$project\Saved\Review" -Force | Out-Null
+    Invoke-AnzuEditorJob 'VendChecks' @('-game','-ResX=1600','-ResY=900','-windowed','-AnzuReview','-AnzuVendingReview','-AnzuDetail=2','-NoLoadingScreen')
+    if(!(Select-String -LiteralPath "$log\VendChecks.log" -Pattern 'Vend review checks [1-9][0-9]* failed 0' -Quiet)){throw 'Vending review failed'}
+    if(Select-String -LiteralPath "$log\VendChecks.log" -Pattern 'Anzu missing audio|Failed to compile Material|M_YamateDrinks.*missing usage' -Quiet){throw 'Vending asset failure'}
+    return
 }
 if($Task -in @('Review','Controls')){
     New-Item -ItemType Directory -Path "$project\Saved\Review" -Force|Out-Null

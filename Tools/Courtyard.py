@@ -7,7 +7,7 @@ base=Path(u.Paths.convert_relative_path_to_full(u.Paths.project_dir()))
 wave=runpy.run_path(str(base/'Tools/WaterSurface.py'))['_IMPULSE']
 
 def textures(lib,tools):
-    for name in ['BasinImpulse','HonedAggregate','ParkRhizome','SashProfiles']:
+    for name in ['BasinImpulse','HonedAggregate','ParkRhizome','SashProfiles']+(['YamateRunoff'] if (base/'Art/Surfaces/YamateRunoff.png').exists() else []):
         target='/Game/Anzu/Textures'
         task=u.AssetImportTask()
         for prop,val in dict(automated=True,async_=False,save=False,replace_existing=True,replace_existing_settings=True,
@@ -47,7 +47,9 @@ def build(edit,lib,master,attach):
             if src.startswith('@'):
                 value=node(src[1:],x,y)
             else:
-                typ='MASKS' if src in ['BasinImpulse','HonedAggregate','YamateWear','ParkRhizome','SashProfiles'] else 'COLOR'
+                typ='MASKS' if src in ['BasinImpulse','HonedAggregate','YamateWear','YamateRunoff','ParkRhizome','SashProfiles'] else 'COLOR'
+                if src.endswith('_nor_dx'):typ='NORMAL'
+                if src.endswith('_arm'):typ='MASKS'
                 value=node('TextureObject',x,y,texture=lib.load_asset('/Game/Anzu/Textures/T_'+src),
                            sampler_type=getattr(u.MaterialSamplerType,'SAMPLERTYPE_'+typ))
             edit.add_custom_input(shader,pin)
@@ -58,8 +60,13 @@ def build(edit,lib,master,attach):
         for pin,prop in outputs.items():
             if pin:edit.add_custom_output(shader,pin,vec if pin=='FinishNormal' else scalar)
             if not edit.connect_material_property(shader,pin,getattr(u.MaterialProperty,'MP_'+prop)):raise RuntimeError(prop)
+        if asset.get_name()=='M_YamateLeaf':
+            asset.set_editor_property('shading_model',u.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE)
+            edit.add_custom_output(shader,'Through',vec)
+            if not edit.connect_material_property(shader,'Through',u.MaterialProperty.MP_SUBSURFACE_COLOR):raise RuntimeError('Transmission')
         shader.set_editor_property('code',code)
 
+    runpy.run_path(str(base/'Tools/YamateSurfaces.py'))['dress'](graph,master,attach)
     foundation="""
 float3 p=WSDemote(GetWorldPosition(Parameters))*.01;
 float3 geo=normalize(Parameters.TangentToWorld[2]);
@@ -152,7 +159,7 @@ float3 turf=Texture2DSample(Grass,GrassSampler,p.xy*.38+drift).rgb;
 float3 broad=Texture2DSample(Grass,GrassSampler,float2(p.y,-p.x)*.106).rgb;
 float3 soil=Texture2DSample(Earth,EarthSampler,p.xy*.56).rgb;
 float wear=smoothstep(.30,.89,.65*contact.g+.32*contact.r+.48*(relief.b-.42)+.29*slow.a);
-float3 meadow=lerp(turf,broad,.23)*float3(.49,.87,.38)*(.54+.56*slow.a);
+float3 meadow=lerp(turf,broad,.23)*float3(.46,.63,.26)*(.41+.68*slow.a);
 float3 loam=soil*float3(.45,.35,.236)*(.6+.5*relief.a);
 FinishNormal=normalize(geo+float3(micro*1.34,0.));
 OcclusionOut=.93-.18*contact.b-.32*contact.r;
@@ -177,7 +184,7 @@ return enamel*lerp(1.,band.b*1.48,painted);
         ('M_PoolLining',bed,dict(Grain='HonedAggregate',Bake='BasinImpulse',AnzuClock='@Time'),[160]),
         ('M_WetLimestone',stone,source,[9,11,161]),
         ('M_CastPatina',bronze,source,[13]),
-        ('M_TrunkRelief',bark,dict(source,Bole='0043'),[28,145,166,176])]:
+        ('M_TrunkRelief',bark,dict(source,Bole='0043'),[145])]:
         parent=master(name,lambda m:graph(m,code,inputs))
         for i in indices:attach(i,parent)
 

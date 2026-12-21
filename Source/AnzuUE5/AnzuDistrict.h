@@ -5,6 +5,7 @@
 
 class FJsonObject;
 class UStaticMesh;
+class UInstancedStaticMeshComponent;
 class USceneComponent;
 class UPrimitiveComponent;
 class UMaterialInterface;
@@ -16,6 +17,16 @@ class ANZUUE5_API AAnzuDistrict : public AActor
 public:
     AAnzuDistrict();
     void Assemble(bool bCape,USceneComponent* Mount,const TSharedPtr<FJsonObject>& Scene);
+    TArray<FTransform> ParkSeats;
+    void SetRenderingBudget(int32 Scenery,int32 Reflections);
+    int32 SceneQuality=3;
+    void TrackScenery(UInstancedStaticMeshComponent* Set,const FString& Name,int32 Id,int32 Range,bool bShadow);
+    void AttachWheel(UInstancedStaticMeshComponent* Part,bool bRim);
+    void SetWheelClock(double GameHour, float Daylight);
+    TArray<FVector> StreetLights, AvenueLights, RoadLights;
+    UPROPERTY() TObjectPtr<class UMaterialInstanceDynamic> LanternGlass;
+    UPROPERTY() TObjectPtr<class UMaterialInstanceDynamic> ParkGlass;
+    TSharedPtr<FJsonObject> StreetPlan;
     const FTransform& MeadowBench() const { return BenchFrame; }
     void ReflectRoom(FVector Eye,FRotator View,double HorizontalFOV,float Dt);
     bool ToggleDoor(FVector Feet);
@@ -31,6 +42,7 @@ public:
     virtual void Tick(float Seconds) override;
     UMaterialInterface* MaterialAt(int32 Id);
     UStaticMesh* ShapeAt(int32 Id);
+    static FString ShapePath(int32 Id);
     USceneComponent* CranePart(FName Name) const { return Machine.FindRef(Name); }
     USceneComponent* MachineRoot() const { return CranePart(TEXT("Clover Catch")); }
     int32 ToyMesh[2]={-1,-1};
@@ -40,6 +52,30 @@ private:
     UPROPERTY() TObjectPtr<class USceneCaptureComponent2D> ReflectionView;
     UPROPERTY() TObjectPtr<class UProceduralMeshComponent> MirrorSurface;
     FTransform BenchFrame=FTransform::Identity;
+    enum class EBatch : uint8 { Tree,Flower,Car,Grass,Shrub,Outer };
+    struct FSceneryGroup
+    {
+        TWeakObjectPtr<UInstancedStaticMeshComponent> Set;
+        int32 Mesh,Range;
+        EBatch Batch;
+        bool bShadow;
+    };
+    TArray<FSceneryGroup> SceneryGroups;
+    void UpdateScenery(const FSceneryGroup& Group);
+    int32 MirrorQuality=4;
+    struct FObservationWheel
+    {
+        TWeakObjectPtr<UInstancedStaticMeshComponent> Part;
+        TArray<FTransform> Frames;
+        bool bRim=false;
+    };
+    TArray<FObservationWheel> Wheel;
+    FTransform Hub=FTransform::Identity;
+    UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> ClockBars;
+    UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> ClockGlow;
+    int32 ClockMinute=INDEX_NONE;
+    float ClockPower=-1.f;
+    double WheelTime=0.,LastWheel=0.;
     int32 CurrentMirror=INDEX_NONE;
     double MirrorAge=0.;
     struct FDoorLeaf

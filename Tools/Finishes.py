@@ -69,7 +69,7 @@ return lerp(stone,turf*float3(.57,.78,.54)*factor,greenery)*(1.-.31*wet);
         assign(surface,'ROUGHNESS','Grain')
 
     def leaf(asset):
-        configure(asset,two_sided=True,blend_mode=u.BlendMode.BLEND_MASKED,opacity_mask_clip_value=.41,
+        configure(asset,two_sided=True,blend_mode=u.BlendMode.BLEND_MASKED,opacity_mask_clip_value=.51,
                   shading_model=u.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE)
         albedo=node('TextureSampleParameter2D',-1540,-400,texture=texture(42),
                     parameter_name='Canopy',sampler_type=u.MaterialSamplerType.SAMPLERTYPE_COLOR)
@@ -85,7 +85,7 @@ float3 p=WSDemote(GetWorldPosition(Parameters))*.01;
 float canopy=.85+.087*sin(p.x*1.91+p.y*.71+p.z)+.064*cos(p.x*2.47-p.z*2.33)*sin(p.y*4.49-p.x*.38);
 float3 lamina=Base*Tone*Brush;
 float wax=saturate((lamina.g-lamina.r)*5.);
-float3 leaf=lerp(lamina,lamina*float3(.94,.75,.84)+dot(lamina,float3(.04,.066,.03)),wax);
+float3 leaf=lerp(lamina,lamina*float3(.90,.69,.63)+dot(lamina,float3(.04,.066,.03)),wax);
 return saturate(leaf*(canopy+.042*sin(dot(p,float3(6.2,5.7,4.1)))));
 """)
         scatter=node('Multiply',-450,180,const_b=.40)
@@ -130,8 +130,8 @@ return saturate(leaf*(canopy+.042*sin(dot(p,float3(6.2,5.7,4.1)))));
         instance(i,cliff,Grass=0.)
     canopy=master('M_LeafScatter',leaf)
     for i,tex,color in [
-        (29,22,(.48,.56,.36)), (165,42,(.87,1.02,.61)), (167,42,(.96,.97,.71)),
-        (168,44,(1.01,1.16,.77)),(177,49,(1.10,1.21,1.17)),(178,50,(1.02,1.12,.96)),
+        (29,22,(.48,.56,.36)), (165,42,(.84,.84,.50)), (167,42,(.90,.86,.57)),
+        (168,44,(1.01,1.16,.77)),(177,49,(1.10,1.21,1.17)),(178,50,(.81,.74,.56)),
         (180,42,(.76,1.04,.56)), (206,42,(.54,.76,.44))]:
         instance(i,canopy,Canopy=tex,Tint=color)
     u.log('Anzu coastal finishes complete')

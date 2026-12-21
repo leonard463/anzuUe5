@@ -5,12 +5,13 @@
 
 class AAnzuDistrict;
 class FAnzuRest;
+struct FAnzuVending;
 
 class FAnzuRig
 {
 public:
     void Initialize(UProceduralMeshComponent* Target,AAnzuDistrict* Map,const AnzuData::FObject& Scene);
-    void Pose(FName Name,float Dt,bool bUniform,bool bShoeless,int32 Shot=0,float ShotTime=0.f);
+    void Pose(FName Name,float Dt,bool bUniform,bool bShoeless,int32 Shot=0,float ShotTime=0.f,FAnzuVending* Vend=nullptr);
 
     void ViewScale(float Distance,bool bOriginal)
     {
@@ -23,6 +24,10 @@ public:
     void LookAt(bool bEnable,FVector CameraWorld);
     FTransform JointWorld(int32 Index) const;
     FVector Grip() const;
+#if !UE_BUILD_SHIPPING
+    int32 CheckSkirt(int32 Pass,int32 Frame) const;
+#endif
+    float PrayerTime=-1.f;
     int32 Equipped=0,Carried=0;
     FTransform LeftGrip=FTransform::Identity;
     void ClimbOut(float Fraction) { Rim=Fraction; }
@@ -33,19 +38,21 @@ public:
     void React(int32 Zone,float Seconds) { Touch=Zone; TouchTime=Seconds; }
 
 private:
+    friend struct FAnzuVending;
     friend class FAnzuRest;
     FAnzuRest* Furniture=nullptr;
     FTransform PigBody=FTransform::Identity;
     float Mounted=0,Sprint=0;
     static constexpr int32 BackCols=35,BackRows=42;
     float HairLift[BackCols*BackRows]={};
-    void SeparateHair(bool bUniform,float Dt);
+    void SeparateHair(bool bUniform,float Dt,float Squat);
     void Straddle();
     void Rotate(int32 Id,FQuat4f Delta);
     void Bend(int32 Id,float Pitch,float Yaw=0.f);
     void Aim(int32 Id,int32 Tip,FVector3f Direction,float Weight);
     void Reach(int32 Id,int32 Middle,int32 Tip,FVector3f Target,FVector3f Pole,float Weight);
     void ActionsAfterSample(float Dt);
+    void Blessing();
     void Clamber();
     void Footing(float Dt,bool bShoeless);
     void AirPose();
@@ -205,6 +212,7 @@ private:
     void BindSleeves(FPiece& Coat);
     void SolveSleeves(FPiece& Coat,float Dt);
     void BindSection(int32 Index,const TArray<int32>& Indices);
+    void SmileLining(int32 Face,float Smile);
     void SubmitSection(int32 Index,const TArray<FColor>& Colors);
     TArray<FVector2D> MotionXY,HeightMotionZ;
     bool bPlayLOD=false;

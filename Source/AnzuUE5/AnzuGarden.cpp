@@ -3,6 +3,8 @@
 #include "AnzuDistrict.h"
 #include "AnzuData.h"
 #include "Components/SceneComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "Components/BoxComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Materials/MaterialInterface.h"
@@ -241,7 +243,7 @@ void AAnzuGarden::Setup(AAnzuDistrict* Map, const TSharedPtr<FJsonObject>& Scene
         {
             if (!ThinOrchard(Name,World[I].GetLocation())) Trees.Add(World[I].GetLocation());
         }
-        else if (Name.StartsWith(TEXT("Park-m28-")) || Name == TEXT("BGMeadow"))
+        else if (Name == TEXT("BGMeadow"))
         {
             Grounds.Add(I);
         }
@@ -284,6 +286,10 @@ void AAnzuGarden::Setup(AAnzuDistrict* Map, const TSharedPtr<FJsonObject>& Scene
                 double U = Random.FRand(), V = Random.FRand();
                 if (U + V > 1.) { U = 1. - U; V = 1. - V; }
                 const FVector Root = P + AB * U + AC * V;
+                if (!bGarden && FVector::DistSquared2D(Root,FVector(440.,-1680.,0.))<FMath::Square(1260.))
+                {
+                    continue;
+                }
                 if (bGarden)
                 {
                     if (Root.Z< -681.3 || Root.Z> -680.7) continue;

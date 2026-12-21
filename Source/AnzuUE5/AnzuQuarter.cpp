@@ -1,25 +1,16 @@
 #include "AnzuQuarter.h"
+#include "AnzuGraphics.h"
 #include "AnzuDistrict.h"
-#include "AnzuSurvey.h"
-#include "AnzuHedges.h"
+#include "AnzuData.h"
 #include "Components/BoxComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "ProceduralMeshComponent.h"
 
 namespace AnzuQuarter
 {
-    static constexpr double Sizes[][2]={
-#include "AnzuLots.inl"
-    };
-
-    struct FRow
-    {
-        double Left,Right,Center,Level;
-        bool bBoth;
-    };
-
     struct FSundries
     {
         TArray<FVector> Points,Normals;
@@ -95,6 +86,48 @@ namespace AnzuQuarter
         }
     };
 
+    void SeparateGlass(AAnzuDistrict* Map,UInstancedStaticMeshComponent* Group,int32 Model)
+    {
+        auto Load=[&](const TCHAR* Layer)
+        {
+            const FString Name=FString::Printf(TEXT("SM_%s_%04d"),Layer,Model);
+            return LoadObject<UStaticMesh>(nullptr,*(TEXT("/Game/Anzu/Architecture/")+Name+TEXT(".")+Name));
+        };
+        UStaticMesh* Shell=Load(TEXT("Envelope"));
+        UStaticMesh* Windows=Load(TEXT("Fenestration"));
+        if (!Shell || !Windows) return;
+        TArray<UMaterialInterface*> Materials;
+        for (int32 J=0;J<Group->GetNumMaterials();++J)
+        {
+            auto* Material=Group->GetMaterial(J);
+            if (Material!=Map->MaterialAt(75) && Material!=Map->MaterialAt(132)) Materials.Add(Material);
+        }
+        if (Shell->GetStaticMaterials().Num()!=Materials.Num())
+        {
+            UE_LOG(LogTemp,Warning,TEXT("Yamate wall slot mismatch for model %d"),Model);
+            return;
+        }
+        auto* Panes=NewObject<UInstancedStaticMeshComponent>(Map);
+        Panes->SetupAttachment(Map->GetRootComponent());
+        Panes->SetRelativeTransform(Group->GetRelativeTransform());
+        Panes->SetStaticMesh(Windows);
+        Panes->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Panes->SetCanEverAffectNavigation(false);
+        Panes->SetGenerateOverlapEvents(false);
+        Panes->SetCastShadow(false);
+        Panes->SetVisibleInRayTracing(true);
+        for (int32 I=0;I<Group->GetInstanceCount();++I)
+        {
+            FTransform Frame;
+            Group->GetInstanceTransform(I,Frame,false);
+            Panes->AddInstance(Frame);
+        }
+        Panes->RegisterComponent();
+        Group->EmptyOverrideMaterials();
+        Group->SetStaticMesh(Shell);
+        for (int32 J=0;J<Materials.Num();++J) Group->SetMaterial(J,Materials[J]);
+    }
+
     void Elevations(AAnzuDistrict* Map)
     {
         constexpr int32 Models[]={64,68,72,174,76,170};
@@ -107,11 +140,109 @@ namespace AnzuQuarter
         Map->GetComponents(Groups);
         TMap<FIntPoint,FSundries> Details;
         UInstancedStaticMeshComponent* Kits[Count]={};
+        TMap<int32,UInstancedStaticMeshComponent*> Additions;
+        auto* LeafSurface=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Anzu/Materials/M_YamateLeaf.M_YamateLeaf"));
+        auto Place=[&](int32 Id,const FTransform& Frame)
+        {
+            auto*& Batch=Additions.FindOrAdd(Id);
+            if (!Batch)
+            {
+                const FString Path=FString::Printf(TEXT("/Game/Anzu/Architecture/SM_Atelier_%04d.SM_Atelier_%04d"),Id,Id);
+                Batch=NewObject<UInstancedStaticMeshComponent>(Map);
+                Batch->SetupAttachment(Map->GetRootComponent());
+                Batch->SetStaticMesh(LoadObject<UStaticMesh>(nullptr,*Path));
+                Batch->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+                Batch->SetCanEverAffectNavigation(false);
+                Batch->SetGenerateOverlapEvents(false);
+                Batch->SetCastShadow(true);
+                const bool bFlower=Id>=2500 && Id<2600;
+                Batch->SetCullDistances(0,bFlower?8100:18000);
+                if (bFlower && LeafSurface)
+                    for (int32 Slot=0;Slot<Batch->GetNumMaterials();++Slot)
+                        if (Batch->GetMaterial(Slot)==Map->MaterialAt(179)) Batch->SetMaterial(Slot,LeafSurface);
+                Batch->RegisterComponent();
+            }
+            Batch->AddInstance(Frame);
+        };
+        FRandomStream Blooms(1227);
+        auto BorderPlant=[&](int32 Id,FVector P,double Size)
+        {
+            Place(Id,FTransform(FRotator(0,Blooms.FRandRange(-180.f,180.f),0),P*100.,FVector(Size,Size,Size*Blooms.FRandRange(.87f,1.16f))));
+        };
+        for (int32 Side:{-1,1})
+        {
+            for (int32 J=0;J<32;++J)
+            {
+                double Z=-69.76-J*.445;
+                if (Z< -80.8 && Z> -82.9) { continue; }
+                const double Across=2.629+Blooms.FRandRange(-.29f,.27f);
+                BorderPlant(J%5==2?2505:2503+int32((J/7+Side+1)%2),{Z,-336.8+Side*Across,-6.752},Blooms.FRandRange(.57f,1.06f));
+            }
+            for (int32 K=0;K<6;++K)
+            {
+                for (int32 J=0;J<8;++J)
+                {
+                    BorderPlant(2503+(K%2),{-57.1-K*1.86,-336.8+Side*(2.01+.48*J),-6.743},Blooms.FRandRange(.59f,.82f));
+                }
+            }
+        }
+        for (int32 J=0;J<84;++J)
+        {
+            const double A=J*2.*UE_DOUBLE_PI/84.;
+            const double R=13.54+Blooms.FRandRange(-.34f,.49f);
+            const FVector P(4.4+R*FMath::Sin(A),-16.8+R*FMath::Cos(A),-.891);
+            if ((P.Y< -26. && (P.X>6.5 && P.X<13.9)) ||
+                (P.X< -7. && (P.Y< -20.5 || P.Y> -14.7)) ||
+                (P.X>14.8 && P.Y> -22.5 && P.Y< -16.2))
+            {
+                BorderPlant(J%4==2?2505:2503+(J/6)%2,P,Blooms.FRandRange(.61f,1.03f));
+            }
+        }
         for (auto* Set:Groups)
         {
             int32 Index=0;
             while (Index<Count && Set->GetStaticMesh()!=Map->ShapeAt(Models[Index])) ++Index;
-            if (Index==Count) continue;
+            if (Index==Count)
+            {
+                if (Set->GetStaticMesh()==Map->ShapeAt(184))
+                {
+                    for (int32 J=0;J<Set->GetInstanceCount();++J)
+                    {
+                        FTransform Frame;
+                        Set->GetInstanceTransform(J,Frame,false);
+                        Place(2511,Frame*Set->GetRelativeTransform());
+                    }
+                }
+                if (Set->GetStaticMesh()==Map->ShapeAt(132))
+                {
+                    auto* Planting=LoadObject<UStaticMesh>(nullptr,TEXT("/Game/Anzu/Architecture/SM_Horticulture_0132.SM_Horticulture_0132"));
+                    if (Planting)
+                    {
+                        Set->EmptyOverrideMaterials();
+                        Set->SetStaticMesh(Planting);
+                        constexpr double Offset[]={2.90738,2.34386,2.773,2.77551};
+                        for (int32 Side:{-1,1})
+                        {
+                            for (int32 J=0;J<4;++J)
+                            {
+                                const FVector P(-71.2925-J*3.488,-336.8+Side*Offset[J],-5.61);
+                                BorderPlant((J+Side+1)%3==1?2504:2507,P,.674);
+                                BorderPlant(2505,P-FVector(0.,0.,.103),1.02);
+                            }
+                            for (int32 J=0;J<37;++J)
+                            {
+                                const double D=-69.86-.398*J;
+                                const FVector P(D,-336.8+Side*(J%2==0?3.058:2.236),-6.638);
+                                BorderPlant(J%6==1?2508:J%3==1?2504:2507,P,Blooms.FRandRange(.466f,.839f));
+                            }
+                        }
+                    }
+                }
+                for (int32 Home:{109,120})
+                    if (Set->GetStaticMesh()==Map->ShapeAt(Home)) SeparateGlass(Map,Set,Home);
+                continue;
+            }
+            SeparateGlass(Map,Set,Models[Index]);
             auto*& Kit=Kits[Index];
             if (!Kit)
             {
@@ -135,6 +266,58 @@ namespace AnzuQuarter
                 FTransform T;
                 Set->GetInstanceTransform(I,T,false);
                 Kit->AddInstance(T);
+                const FVector Anchor=T.GetLocation()*.01;
+                const int32 LotKey=FMath::Abs(FMath::RoundToInt(Anchor.X*37.+Anchor.Y*19.));
+                const bool bCorner=FMath::Abs(Anchor.Y+70.12)<.3 && Anchor.X> -32.;
+                const int32 Variant=bCorner ? 0 : (LotKey%2);
+                Place(2000+2*Models[Index]+Variant,T);
+                const int32 Style=bCorner?0:int32(HashCombineFast(uint32(LotKey),uint32(Index*7+I))%4);
+                Place(2600+4*Index+Style,T);
+                FRandomStream Plants(713+LotKey);
+                auto Pot=[&](double U,double Offset,double Size,int32 Id)
+                {
+                    const double Ground=Anchor.Y< -69.8 && Anchor.Y> -70.4 ? (Index==0?.109:.009) : .013;
+                    const FTransform Local(FRotator(0,Plants.FRandRange(-176.f,176.f),0),FVector(D+Offset,U,Ground)*100.,FVector(Size));
+                    Place(Id,Local*T);
+                };
+                for (int32 Side:{-1,1})
+                {
+                    const bool bDoorSide=(Index==0 || Index==1 || Index==3 || Index==5) && Side>0;
+                    if (Side<0 && Index==2) { continue; }
+                    if (Side<0 && bCorner && Index==1) { continue; }
+                    const int32 Pots=bDoorSide?1:(bCorner ? 6 : Plants.RandRange(1,4));
+                    for (int32 J=0;J<Pots;++J)
+                    {
+                        const double U=Side*(W-.523-J*.453);
+                        const double Size=Plants.FRandRange(.78f,1.24f);
+                        Pot(U,Plants.FRandRange(.257f,.365f),Size,2500+Plants.RandRange(0,2));
+                    }
+                    if ((bCorner || LotKey%3!=0) && Index!=4 && Index!=5)
+                    {
+                        const FVector RootPoint(D+.053,Side*(W-.489),.159);
+                        Place(2506,FTransform(FQuat::Identity,RootPoint*100.,FVector(1.,.89,Plants.FRandRange(.73f,1.16f)))*T);
+                    }
+                }
+                if (Anchor.Y< -116. && Anchor.Y> -227. && Anchor.X> -107.)
+                {
+                    for (int32 Side:{-1,1})
+                    {
+                        for (int32 J=0;J<4;++J)
+                        {
+                            const double U=Side*(W-.714-J*.65);
+                            const FVector P(D+1.01+Plants.FRandRange(-.21f,.36f),U,-.043);
+                            const double Scale=Plants.FRandRange(.76f,1.37f);
+                            Place(J==2?2507+LotKey%2:2505,FTransform(FRotator(0,Plants.FRandRange(-179.f,179.f),0),P*100.,FVector(Scale))*T);
+                        }
+                    }
+                }
+                if (Index==0 || Index==4 || Index==5)
+                {
+                    for (int32 J=0;J<3;++J)
+                    {
+                        Pot(-1.443+.437*J,.313,Plants.FRandRange(.85f,1.09f),2500+(LotKey+J)%3);
+                    }
+                }
                 if (Models[Index]==76 || Models[Index]==170) continue;
                 const auto Root=T.GetLocation()*.01;
                 T.SetLocation(Root);
@@ -198,284 +381,110 @@ namespace AnzuQuarter
 
     void Fill(AAnzuDistrict* Map)
     {
-        FRandomStream Series(25861);
-        TMap<int32,UInstancedStaticMeshComponent*> Types;
-        int32 Houses=0,Trees=0;
-        auto Instance=[&](int32 Model,const FVector& Point,float Angle,FVector Scale,int32 Finish=-1)
+        const auto& Plan=Map->StreetPlan;
+        TMap<FString,UMaterialInterface*> Paint;
+        auto* Leaves=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Anzu/Materials/M_YamateLeaf.M_YamateLeaf"));
+        int32 Placed=0;
+        for (const auto& Value:Plan->GetArrayField(TEXT("groups")))
         {
-            auto& Group=Types.FindOrAdd(Model==90?1000+Finish:Model);
-            if (!Group)
+            const auto Group=Value->AsObject();
+            const FString Key=Group->GetStringField(TEXT("asset"));
+            const int32 Index=Key.IsNumeric()?FCString::Atoi(*Key):INDEX_NONE;
+            UStaticMesh* Mesh=Index>=0 ? Map->ShapeAt(AnzuGraphics::TreeMesh(Index,Map->SceneQuality)) :
+                LoadObject<UStaticMesh>(nullptr,*(TEXT("/Game/Anzu/Architecture/")+Key+TEXT(".")+Key));
+            if (!Mesh)
             {
-                Group=NewObject<UInstancedStaticMeshComponent>(Map);
-                Group->SetupAttachment(Map->GetRootComponent());
-                Group->SetStaticMesh(Map->ShapeAt(Model));
-                if (Finish>=0) Group->SetMaterial(Model==90?6:0,Map->MaterialAt(Finish));
-                Group->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-                Group->SetCanEverAffectNavigation(false);
-                Group->SetCastShadow(Model==64 || Model==68 || Model==72 || Model==174 || Model==90 || Model==143 || Model==144 || Model==147 || Model==85);
-                Group->SetCullDistances(0,Model>=268?7800:Model>=139 && Model<=148?17300:37300);
-                Group->RegisterComponent();
+                UE_LOG(LogTemp,Error,TEXT("Missing Yamate component %s"),*Key);
+                continue;
             }
-            Group->AddInstance(FTransform(FRotator(0,Angle,0),Point*100.,Scale));
-        };
-        auto Tree=[&](FVector P,float Size)
-        {
-            const float Yaw=Series.FRandRange(0.f,360.f);
-            const FVector Growth(Size,Size,Size*Series.FRandRange(.89f,1.16f));
-            for (const int32 Model : {139,Size>.42f?143:144,147}) Instance(Model,P-FVector(0,0,.18),Yaw,Growth,(Model==143 || Model==144)?167:-1);
-            ++Trees;
-        };
-        auto House=[&](FVector P,double Long,double Short,float Angle)
-        {
-            constexpr int32 Models[]={64,68,72,174};
-            constexpr float Depths[]={8.6f,9.4f,8.8f,9.6f};
-            constexpr float Widths[]={10.4f,10.2f,9.8f,11.f};
-            const int32 Kind=Series.RandRange(0,3);
-            const double W=FMath::Clamp(Long,8.,12.8),D=FMath::Clamp(Short,6.95,10.3);
-            Instance(Models[Kind],P,Angle,FVector(D/Depths[Kind],W/Widths[Kind],Series.FRandRange(.91f,1.03f)));
-            const FRotator Rotation(0,Angle,0);
-            auto* Wall=NewObject<UBoxComponent>(Map);
-            Wall->SetupAttachment(Map->GetRootComponent());
-            Wall->SetBoxExtent(FVector(D*40.,W*43.,333));
-            Wall->SetRelativeLocationAndRotation((P+FVector(0,0,3.28))*100.,FRotator(0,Angle,0));
-            Wall->SetCollisionProfileName(TEXT("BlockAll"));
-            Wall->SetCollisionResponseToChannel(ECC_GameTraceChannel1,ECR_Ignore);
-            Wall->SetCanEverAffectNavigation(false);
-            Wall->RegisterComponent();
-            ++Houses;
-        };
-        struct FDeck
-        {
-            TArray<FVector> V,N;
-            TArray<int32> Tri;
-            TArray<FVector2D> UV;
-            TArray<FProcMeshTangent> Tangents;
-        } Decks[2];
-        auto Path=[&](double X0,double X1,double Y0,double Y1,double Level,bool bDriveway=false)
-        {
-            auto& Deck=Decks[int32(bDriveway)];
-            const int32 Start=Deck.V.Num();
-            for (FVector P:{FVector(X0,Y0,Level),FVector(X0,Y1,Level),FVector(X1,Y1,Level),FVector(X1,Y0,Level)})
+            const bool bSolid=Group->GetBoolField(TEXT("solid"));
+            auto* Set=NewObject<UInstancedStaticMeshComponent>(Map);
+            Set->SetupAttachment(Map->GetRootComponent());
+            Set->SetStaticMesh(Mesh);
+            Set->SetCanEverAffectNavigation(false);
+            Set->SetGenerateOverlapEvents(false);
+            if (bSolid)
             {
-                Deck.V.Add(P*100.);
-                Deck.N.Add(FVector::UpVector);
-                Deck.Tangents.Emplace(FVector::ForwardVector,false);
-                Deck.UV.Add(FVector2D(P.X,P.Y)*(bDriveway?.28:.435));
+                Set->SetCollisionProfileName(TEXT("BlockAll"));
+                Set->SetCollisionResponseToChannel(ECC_GameTraceChannel1,ECR_Ignore);
             }
-            Deck.Tri.Append({Start,Start+1,Start+2,Start,Start+2,Start+3});
-        };
-        TArray<AnzuSurvey::FFrontage> Walls;
-        TArray<FTransform> Hedges;
-        FRandomStream Garden(133);
-        auto Boundary=[&](FVector A,FVector B,FVector Out,bool AtEnd,bool Occupied,bool Wide)
-        {
-            const double Length=(B-A).Size();
-            if (Length<.64) return;
-            const auto Along=(B-A)/Length;
-            const int32 Courses=Wide?Garden.RandRange(2,4):2;
-            Walls.Add({A,B,Out,Courses,AtEnd,AtEnd && Occupied,Wide});
-            const double Height=.22*Courses+.09;
-            auto* Block=NewObject<UBoxComponent>(Map);
-            Block->SetupAttachment(Map->GetRootComponent());
-            Block->SetBoxExtent(FVector(Length*50.,14.,Height*50.));
-            Block->SetRelativeLocationAndRotation((A+B+FVector(0,0,Height))*50.,Along.Rotation());
-            Block->SetCanEverAffectNavigation(false);
-            Block->SetCollisionProfileName(TEXT("BlockAll"));
-            Block->SetCollisionResponseToChannel(ECC_GameTraceChannel1,ECR_Ignore);
-            Block->RegisterComponent();
-            if (Wide && (Garden.FRand()>.23f || !Occupied))
+            else Set->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            Set->SetCastShadow(Group->GetBoolField(TEXT("casts")));
+            const int32 End=int32(Group->GetNumberField(TEXT("distance"))*100.);
+            if (End>0) Set->SetCullDistances(End-600,End);
+            const auto& Slots=Group->GetArrayField(TEXT("finish"));
+            for (int32 J=0;J<Slots.Num();++J)
             {
-                const int32 Count=FMath::Max(1,FMath::CeilToInt(Length/2.24));
-                const double Stride=(Length-.22)/Count;
-                const float H=Garden.FRandRange(.91f,1.31f);
-                for (int32 K=0;K<Count;++K)
+                const FString Name=Slots[J]->AsString();
+                if (Name.IsEmpty()) continue;
+                auto*& M=Paint.FindOrAdd(Name);
+                if (!M)
                 {
-                    const FVector Root=A+Along*(.11+Stride*(K+.5))-Out*.615;
-                    Hedges.Emplace(FRotator(0,180.*(K%2),0),Root*100.,FVector(.81,Stride*.526,H*1.31+Garden.FRandRange(-.082f,.082f)));
-                }
-            }
-        };
-        for (FRow Row:{FRow{-224,-117,-96.4,-.995,true},FRow{-224,-117,-55.,-.995,true},FRow{-224,-117,14.1,-.995,true},FRow{-220,-116,43.,-.995,false}})
-        {
-            const double Road=Row.Level+.015;
-            Path(Row.Center-1.88,Row.Center+1.88,Row.Left,-111.5,Road);
-            for (int32 Side:{-1,1})
-            {
-                const double X=Row.Center+Side*1.828;
-                AnzuSurvey::RainChannels(Map,{X,Row.Left,Road},{X,-111.53,Road});
-            }
-            for (int32 Sign : {-1,1})
-            {
-                if (!Row.bBoth && Sign<0) continue;
-                double Cursor=Row.Left;
-                while (Cursor<Row.Right-9.)
-                {
-                    const int32 Nth=Series.RandRange(0,31);
-                    const double Long=Sizes[Nth][0],Short=Sizes[Nth][1];
-                    const double Lot=FMath::Clamp(Long,8.,12.8)+Series.FRandRange(3.4f,6.2f);
-                    const double Center=Cursor+Lot*.5;
-                    const double Setback=Series.FRandRange(4.9f,6.4f);
-                    const double Dist=Setback+.5*FMath::Clamp(Short,6.95,10.3);
-                    const FVector P(Row.Center+Sign*Dist,Center,Row.Level);
-                    const bool Occupied=Series.FRand()>.19f;
-                    if (Occupied)
+                    if (Name.IsNumeric()) M=Map->MaterialAt(FCString::Atoi(*Name));
+                    else
                     {
-                        House(P,Long,Short,Sign>0?180.f:0.f);
-                        const double A=Row.Center+Sign*1.88,B=Row.Center+Sign*(Setback+1.2);
-                        Path(FMath::Min(A,B),FMath::Max(A,B),Center-.88,Center+.88,Road,true);
+                        const FString Path=TEXT("/Game/Anzu/Architecture/MI_Bluff_")+Name+TEXT(".MI_Bluff_")+Name;
+                        M=LoadObject<UMaterialInterface>(nullptr,*Path);
+                        if (!M) UE_LOG(LogTemp,Error,TEXT("Missing Yamate finish %s"),*Name);
                     }
-                    else Tree(P,Series.FRandRange(.4f,.61f));
-                    const double Opening=Occupied?1.24:1.86;
-                    const FVector Pier(Row.Center+Sign*2.35,Center,Row.Level),Out(-Sign,0.,0.);
-                    Boundary(Pier-FVector(0,Lot*.5-.06,0),Pier-FVector(0,Opening,0),Out,true,Occupied,true);
-                    Boundary(Pier+FVector(0,Opening,0),Pier+FVector(0,Lot*.5-.06,0),Out,false,Occupied,true);
-                    if (Series.FRand()<=.47f) Instance(85,FVector(Row.Center+Sign*2.037,Cursor+.61,Road+.005),0,FVector(.94));
-                    Instance(80,FVector(Row.Center+Sign*1.37,Cursor+3.11,Road+.014),0,FVector(.83));
-                    Tree(FVector(Row.Center+Sign*4.1,Cursor+1.7,Row.Level),Series.FRandRange(.18f,.36f));
-                    Cursor+=Lot;
                 }
-            }
-        }
-        Path(-103.,48.,-111.5,-108.2,-.979);
-        Path(-112.,48.,-228.,-224.,-.978);
-        for (double Y:{-115.5,-64.65})
-        {
-            const int32 Side=Y< -90.?-1:1;
-            const double Lane=Y-6.1*Side;
-            Path(-413.,-125.,Lane-1.35,Lane+1.35,-.93);
-            AnzuSurvey::RainChannels(Map,{-413.,Lane+Side*1.248,-.93},{-125.,Lane+Side*1.248,-.93});
-            for (double X=-409;X< -130;X+=Series.FRandRange(13.8f,17.2f))
-            {
-                const int32 Nth=Series.RandRange(0,31);
-                const double Connect=Y-Side*3.4;
-                Path(X-.86,X+.86,FMath::Min(Connect,Lane)+(Side<0?0:1.35),FMath::Max(Connect,Lane)-(Side<0?1.35:0),-.93,true);
-                const bool Occupied=Series.FRand()>.4f;
-                const FVector Pier(X,Lane+Side*1.59,-.945),Out(0.,-Side,0.);
-                Boundary(Pier-FVector(6.76,0,0),Pier-FVector(1.19,0,0),Out,true,Occupied,false);
-                Boundary(Pier+FVector(1.19,0,0),Pier+FVector(6.76,0,0),Out,false,Occupied,false);
-                if (Occupied)
+                if (Name==TEXT("LEDOpal") && M)
                 {
-                    const double Long=FMath::Min(Sizes[Nth][0],11.35),Short=FMath::Min(Sizes[Nth][1],8.25);
-                    House(FVector(X,Y,-.945),Long,Short,Side<0?90.f:-90.f);
+                    if (!Map->LanternGlass) Map->LanternGlass=UMaterialInstanceDynamic::Create(M,Map);
+                    Set->SetMaterial(J,Map->LanternGlass);
                 }
-                else Tree(FVector(X,Y,-.945),Series.FRandRange(.45f,.63f));
-                Tree(FVector(X-6.25,Y+Side*1.94,-.945),Series.FRandRange(.22f,.38f));
+                else Set->SetMaterial(J,M);
             }
-        }
-        for (int32 I=0;I<74;++I)
-        {
-            FVector P(Series.FRandRange(-113.f,54.f),Series.FRandRange(-216.f,-124.f),-.99);
-            if (P.X> -16 && P.X< -5) continue;
-            if (P.X> -33 && P.X< -24) continue;
-            if (FMath::Abs(P.X+74)<1.8 || FMath::Abs(P.X-32)<1.9 || P.X< -108) Tree(P,Series.FRandRange(.32f,.64f));
-        }
-        TArray<FVector> Cedars;
-        auto Meander=[](double Y){return -76.32+.81*FMath::Sin(.094*Y)+.28*FMath::Sin(.228*Y);};
-        for (int32 J=0;J<75;++J)
-        {
-            const double Y=-224.+J*1.5;
-            auto& Walk=Decks[1];
-            const int32 Start=Walk.V.Num();
-            for (int32 K:{0,1,2,3})
+            if (Index==85 || Key==TEXT("SM_Yamate_BluffPole"))
             {
-                const double Along=Y+((K==1 || K==2)?1.5:0.);
-                const FVector Pt(Meander(Along)+(K>1?1.07:-1.07),Along,-.98);
-                Walk.V.Add(Pt*100.);
-                Walk.N.Add(FVector::UpVector);
-                Walk.Tangents.Emplace(FVector::ForwardVector,false);
-                Walk.UV.Add(FVector2D(Pt.X,Pt.Y)*.28);
+                if (!Map->ParkGlass) Map->ParkGlass=UMaterialInstanceDynamic::Create(Map->MaterialAt(81),Map);
+                for (int32 J=0;J<Set->GetNumMaterials();++J)
+                    if ((Index==85 && J==1) || Set->GetMaterial(J)==Map->MaterialAt(81)) Set->SetMaterial(J,Map->ParkGlass);
             }
-            Walk.Tri.Append({Start,Start+1,Start+2,Start,Start+2,Start+3});
-        }
-        for (int32 Side:{-1,1})
-        {
-            for (double Y=-221.;Y< -114.;Y+=Garden.FRandRange(3.92f,8.4f))
+            if (Leaves && Key.StartsWith(TEXT("SM_Atelier_25")))
             {
-                const FVector P(Meander(Y)+Side*Garden.FRandRange(2.28f,2.86f),Y,-.99);
-                if (Garden.FRand()<.27f) Cedars.Add(P);
-                else Tree(P,Garden.FRandRange(.33f,.55f));
-                for (int32 J=0;J<Garden.RandRange(4,9);++J)
-                {
-                    const double Y1=Y+Garden.FRandRange(-2.74f,2.74f);
-                    const FVector Plant(Meander(Y1)+Side*Garden.FRandRange(1.91f,3.25f),Y1,-.99);
-                    const double Scale=Garden.FRandRange(.41f,.82f);
-                    Instance(J%2?268:269,Plant,Garden.FRandRange(0.f,360.f),FVector(Scale,Scale,Scale*.87),178);
-                }
+                for (int32 J=0;J<Set->GetNumMaterials();++J)
+                    if (Set->GetMaterial(J)==Map->MaterialAt(179)) Set->SetMaterial(J,Leaves);
             }
-        }
-        for (int32 J=0;J<22;++J)
-        {
-            const double Y=-219.+J*4.76;
-            if (J==7 || J==15) Cedars.Add(FVector(29.8,Y,-.99));
-            else if (Garden.FRand()>.28f) Tree(FVector(Garden.FRandRange(29.3f,31.1f),Y,-.99),Garden.FRandRange(.25f,.47f));
-        }
-        auto Solid=[&](FVector P,FVector Half)
-        {
-            auto* Shape=NewObject<UBoxComponent>(Map);
-            Shape->SetupAttachment(Map->GetRootComponent());
-            Shape->SetRelativeLocation(P*100.);
-            Shape->SetBoxExtent(Half*100.);
-            Shape->SetCanEverAffectNavigation(false);
-            Shape->SetCollisionProfileName(TEXT("BlockAll"));
-            Shape->SetCollisionResponseToChannel(ECC_GameTraceChannel1,ECR_Ignore);
-            Shape->RegisterComponent();
-        };
-        Solid({26.9,-75.155,-.872},{8.48,10.455,.138});
-        Solid({21.72,-65.85,.14},{.33,.38,.88});
-        Solid({22.99,-65.19,.52},{.067,.067,1.26});
-        for (int32 Side:{-1,1})
-        {
-            for (int32 J=Side<0?1:0;J<9;++J)
+            const auto& Instances=Group->GetArrayField(TEXT("items"));
+            Set->PreAllocateInstancesMemory(Instances.Num());
+            for (const auto& Item:Instances)
             {
-                if ((Side<0 && (J==2 || J==3 || J==7)) || (Side>0 && (J==0 || J==4 || J==6 || J==8))) continue;
-                const FVector Car(26.90+Side*5.91,-65.985-2.29*J,-.73);
-                const double Size=Garden.FRandRange(.897f,1.01f);
-                const double Angle=Side>0?180.:0.;
-                constexpr int32 Paint[]={73,96,70,73,159,90};
-                Instance(90,Car,Angle,FVector(Size),Paint[(J*5+Side+1)%6]);
-                Solid(Car+FVector(0,0,.637),FVector(1.65,.836,.62)*Size);
+                const auto& F=Item->AsArray();
+                const FVector P(F[0]->AsNumber(),F[1]->AsNumber(),F[2]->AsNumber());
+                const FRotator R(F[7]->AsNumber(),F[3]->AsNumber(),F[8]->AsNumber());
+                const FVector S(F[4]->AsNumber(),F[5]->AsNumber(),F[6]->AsNumber());
+                Set->AddInstance(FTransform(R,P*100.,S));
+                if (Index==85) Map->StreetLights.Add(P*100.+FVector(0,0,190.*S.Z));
+                if (Key==TEXT("SM_Yamate_AvenueLantern")) Map->AvenueLights.Add(P*100.+FVector(0,0,393.7));
+                if (Key==TEXT("SM_Yamate_BluffPole")) Map->RoadLights.Add(P*100.+R.RotateVector(FVector(121.7,0,501.)));
+                ++Placed;
             }
-            for (int32 J=0;J<10;++J)
-            {
-                const FVector H(26.9+Side*9.08,-65.81-J*2.052,-.995);
-                Hedges.Emplace(FRotator::ZeroRotator,H*100.,FVector(1.01,1.11,Garden.FRandRange(1.25f,1.63f)));
-            }
+            if (!bSolid) Map->TrackScenery(Set,Key,Index,End,Group->GetBoolField(TEXT("casts")));
+            Set->RegisterComponent();
+            const bool bRim=Key==TEXT("SM_Yamate_Rim");
+            if (bRim || Key==TEXT("SM_Yamate_Cabin")) { Map->AttachWheel(Set,bRim); }
         }
-        Instance(82,FVector(14.8,-54.63,-.735),0.,FVector(1.));
-        for (int32 J=0;J<3;++J)
-            Instance(84,FVector(16.0,-65.54-1.15*J,-.993),-15.f+J*12.f,FVector(.94));
-        for (double X:{42.5,53.65})
+        for (const auto& Item:Plan->GetArrayField(TEXT("boxes")))
         {
-            House(FVector(X,-73.28,-.995),8.8,7.42,90.);
-            Path(X-.98,X+.98,-70.6,-64.69,-.978,true);
-            Boundary({X-5.28,-65.44,-.995},{X-1.19,-65.44,-.995},{0.,1.,0.},true,true,false);
-            Boundary({X+1.19,-65.44,-.995},{X+5.09,-65.44,-.995},{0.,1.,0.},false,true,false);
-            Tree(FVector(X-3.28,-67.46,-.995),.327f);
-            Tree(FVector(X+3.32,-81.4,-.995),.448f);
-            Tree(FVector(X-2.04,-80.9,-.995),.308f);
+            const auto& F=Item->AsArray();
+            auto* Body=NewObject<UBoxComponent>(Map);
+            Body->SetupAttachment(Map->GetRootComponent());
+            Body->InitBoxExtent(FVector(F[3]->AsNumber(),F[4]->AsNumber(),F[5]->AsNumber())*50.);
+            Body->SetRelativeLocationAndRotation(FVector(F[0]->AsNumber(),F[1]->AsNumber(),F[2]->AsNumber())*100.,FRotator(0,F[6]->AsNumber(),0));
+            Body->SetCollisionProfileName(TEXT("BlockAll"));
+            Body->SetCollisionResponseToChannel(ECC_GameTraceChannel1,ECR_Ignore);
+            Body->SetGenerateOverlapEvents(false);
+            Body->SetCanEverAffectNavigation(false);
+            Body->RegisterComponent();
         }
-        for (int32 J=0;J<7;++J)
+        for (const auto& Item:Plan->GetArrayField(TEXT("seats")))
         {
-            const FVector P(.85+2.17*J,-78.57+Garden.FRandRange(-1.15f,1.12f),-.995);
-            if (J%3==2) Cedars.Add(P);
-            else Tree(P,Garden.FRandRange(.27f,.42f));
+            const auto& F=Item->AsArray();
+            Map->ParkSeats.Emplace(FRotator(0,F[3]->AsNumber(),0),FVector(F[0]->AsNumber(),F[1]->AsNumber(),F[2]->AsNumber())*100.);
         }
         Elevations(Map);
-        AnzuSurvey::Cedars(Map,Cedars);
-        AnzuHedges::Gardens(Map,Hedges);
-        AnzuSurvey::Frontages(Map,Walls);
-        auto* Lanes=NewObject<UProceduralMeshComponent>(Map);
-        Lanes->SetupAttachment(Map->GetRootComponent());
-        Lanes->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        Lanes->SetCastShadow(false);
-        Lanes->SetCanEverAffectNavigation(false);
-        for (int32 I=0;I<2;++I)
-        {
-            const auto& Deck=Decks[I];
-            Lanes->CreateMeshSection(I,Deck.V,Deck.Tri,Deck.N,Deck.UV,TArray<FColor>(),Deck.Tangents,false);
-            Lanes->SetMaterial(I,Map->MaterialAt(I?108:105));
-        }
-        Lanes->RegisterComponent();
-        UE_LOG(LogTemp,Display,TEXT("Anzu quarter: %d houses, %d trees, %d cedars, %d hedges, %d batches"),Houses,Trees,Cedars.Num(),Hedges.Num(),Types.Num());
+        Map->StreetPlan.Reset();
+        UE_LOG(LogTemp,Display,TEXT("Yamate streets: %d placements, %d park seats"),Placed,Map->ParkSeats.Num());
     }
 }

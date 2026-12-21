@@ -3,6 +3,7 @@
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/HUD.h"
+#include "AnzuClimate.h"
 #include "AnzuGameMode.generated.h"
 
 class AAnzuDistrict;
@@ -14,6 +15,7 @@ class FAnzuRig;
 class FAnzuHands;
 class FAnzuMedia;
 class FAnzuMenu;
+struct FAnzuVending;
 struct FAnzuLoading;
 struct FAnzuPair;
 struct FStreamableHandle;
@@ -28,6 +30,7 @@ class UDirectionalLightComponent;
 class USkyLightComponent;
 class UPointLightComponent;
 class URectLightComponent;
+class UMaterialParameterCollection;
 class UMaterialInstanceDynamic;
 class UExponentialHeightFogComponent;
 
@@ -103,6 +106,8 @@ private:
     void StoryReview(int32 Step);
     void StoryReviewStep(int32 Step);
     UPROPERTY() TObjectPtr<UPointLightComponent> Fill;
+    TSharedPtr<FAnzuVending> Vending;
+    void VendingReview(int32 Step);
     TSharedPtr<FAnzuRest> Rest;
     TSharedPtr<FAnzuMedia> Media;
     TSharedPtr<FAnzuMenu> Menu;
@@ -121,6 +126,24 @@ private:
     FVector FrozenSpeed=FVector::ZeroVector;
     void OpenDistrict(bool bCape,bool bSwitch);
     void Sky();
+    void RefreshSky();
+    void SetHour(double Hour);
+    void AdvanceClimate(float Dt);
+    void DrawRain(float Dt);
+    FAnzuClimate Climate;
+    FAnzuTimeGate TimeGate;
+    bool FindTimePath();
+    void OpenTimeGate();
+    void WalkTimeGate(APlayerController* PC,float Dt);
+    void DisplayTimeGate();
+    UPROPERTY() TObjectPtr<UProceduralMeshComponent> GateBody;
+    UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> GateInk;
+    UPROPERTY() TObjectPtr<UPointLightComponent> GateLight;
+    TUniquePtr<FAnzuShower> RainGrid;
+    UPROPERTY() TObjectPtr<UMaterialParameterCollection> WeatherParameters;
+    UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> CloudSky;
+    UPROPERTY() TObjectPtr<UDirectionalLightComponent> Moon;
+    UPROPERTY() TObjectPtr<UProceduralMeshComponent> Showers;
     void Interact();
     void Ride(bool bOn);
     bool Indoors(FVector Point) const;
@@ -161,7 +184,7 @@ private:
     UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> PassageArt;
     TSharedPtr<FAnzuRig> Rig;
     TSharedPtr<FAnzuHands> Hands;
-    TSharedPtr<FJsonObject> Scene;
+    TSharedPtr<FJsonObject> Scene,PendingStreets;
     float Yaw=-91.85f,Pitch=-6,Range=340,Heading=88.15f,Clock=0,OrbitYaw=0;
     float ClimbAge=-1;
     FVector StartClimb=FVector::ZeroVector;
@@ -169,6 +192,8 @@ private:
 
     int32 Lighting=0;
     int32 Detail=0;
+    int32 SceneQuality=3,AtmosphereQuality=3,MirrorQuality=4;
+    bool bDynamicShadows=true;
     float QualityNotice=0;
     FName Motion=NAME_None;
 };

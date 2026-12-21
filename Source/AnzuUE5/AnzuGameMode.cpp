@@ -1,4 +1,6 @@
 #include "AnzuGameMode.h"
+#include "Materials/MaterialParameterCollection.h"
+#include "AnzuVending.h"
 #include "AnzuRig.h"
 #include "AnzuRest.h"
 #include "AnzuMenu.h"
@@ -108,13 +110,13 @@ AAnzuWalker::AAnzuWalker()
     Grade.bOverride_ColorSaturation=true;
     Grade.ColorSaturation=FVector4(1.,1.,1.,.945);
     Grade.bOverride_LumenSceneLightingQuality=true;
-    Grade.LumenSceneLightingQuality=1.3f;
+    Grade.LumenSceneLightingQuality=2.f;
     Grade.bOverride_LumenSceneDetail=true;
-    Grade.LumenSceneDetail=1.25f;
+    Grade.LumenSceneDetail=2.f;
     Grade.bOverride_LumenFinalGatherQuality=true;
-    Grade.LumenFinalGatherQuality=1.3f;
+    Grade.LumenFinalGatherQuality=2.f;
     Grade.bOverride_LumenReflectionQuality=true;
-    Grade.LumenReflectionQuality=1.35f;
+    Grade.LumenReflectionQuality=2.f;
     Grade.bOverride_LumenFrontLayerTranslucencyReflections=true;
     Grade.LumenFrontLayerTranslucencyReflections=true;
     Grade.bOverride_LumenReflectionsScreenTraces=true;
@@ -132,9 +134,8 @@ AAnzuWalker::AAnzuWalker()
 void AAnzuWalker::BeginPlay()
 {
     Super::BeginPlay();
-    int32 StartDetail=0;
-    FParse::Value(FCommandLine::Get(),TEXT("AnzuDetail="),StartDetail);
-    SetDetail(FMath::Clamp(StartDetail,0,2));
+    FParse::Value(FCommandLine::Get(),TEXT("AnzuDetail="),Detail);
+    Detail=AnzuGraphics::Safe(Detail);
     auto* SkyActor=GetWorld()->SpawnActor<AActor>();
     auto* Root=NewObject<USceneComponent>(SkyActor);
     SkyActor->SetRootComponent(Root);
@@ -145,19 +146,35 @@ void AAnzuWalker::BeginPlay()
     Sun->SetCastRaytracedShadows(ECastRayTracedShadow::Disabled);
     Sun->SetLightSourceAngle(.72f);
     Sun->ContactShadowLengthInWS=true;
-    Sun->ContactShadowLength=2.5f;
+    Sun->ContactShadowLength=12.f;
     Sun->bCastCloudShadows=true;
     Sun->CloudShadowExtent=12.f;
     Sun->CloudShadowStrength=.43f;
     Sun->SetVolumetricScatteringIntensity(.78f);
     Sun->RegisterComponent();
+    Moon=NewObject<UDirectionalLightComponent>(SkyActor);
+    Moon->SetMobility(EComponentMobility::Movable);
+    Moon->SetAtmosphereSunLight(true);
+    Moon->SetAtmosphereSunLightIndex(1);
+    Moon->SetCastRaytracedShadows(ECastRayTracedShadow::Disabled);
+    Moon->SetLightColor(FLinearColor(.458f,.587f,.873f));
+    Moon->SetLightSourceAngle(1.26f);
+    Moon->SetVolumetricScatteringIntensity(.58f);
+    Moon->RegisterComponent();
+    WeatherParameters=LoadObject<UMaterialParameterCollection>(nullptr,TEXT("/Game/Anzu/Materials/MPC_YamateSky.MPC_YamateSky"));
     auto* Atmosphere=NewObject<USkyAtmosphereComponent>(SkyActor);
     Atmosphere->RegisterComponent();
     auto* Clouds=NewObject<UVolumetricCloudComponent>(SkyActor);
     Clouds->SetLayerBottomAltitude(1.8f);
     Clouds->SetLayerHeight(3.4f);
     Clouds->SetTracingMaxDistance(65.f);
-    Clouds->SetMaterial(LoadObject<UMaterialInterface>(nullptr,TEXT("/Engine/EngineSky/VolumetricClouds/m_SimpleVolumetricCloud_Inst.m_SimpleVolumetricCloud_Inst")));
+    if (auto* SkyModel=LoadObject<UMaterialInterface>(nullptr,TEXT("/Engine/EngineSky/VolumetricClouds/m_SimpleVolumetricCloud_Inst.m_SimpleVolumetricCloud_Inst")))
+    {
+        CloudSky=UMaterialInstanceDynamic::Create(SkyModel,this);
+        Climate.BaseCover=CloudSky->K2_GetScalarParameterValue(TEXT("Cloud_GlobalCoverage"));
+        Climate.BaseDensity=CloudSky->K2_GetScalarParameterValue(TEXT("Cloud_GlobalDensity"));
+        Clouds->SetMaterial(CloudSky);
+    }
     Clouds->RegisterComponent();
     SkyLight=NewObject<USkyLightComponent>(SkyActor);
     SkyLight->SetMobility(EComponentMobility::Movable);
@@ -210,91 +227,103 @@ void AAnzuWalker::ApplyTracing()
     // Capability is independent of the current r.RayTracing.Enable switch in 5.9.
     if (!Menu->bRTSupported) return;
     static IConsoleVariable* Active=IConsoleManager::Get().FindConsoleVariable(TEXT("r.RayTracing.Enable"));
-    const int32 Enabled=!Menu->InTitle() && Menu->bHardwareRT ? 1 : 0;
-    if (Active->GetInt()!=Enabled) Active->Set(Enabled,ECVF_SetByGameOverride);
+    const int32 Enabled=!Menu->InTitle() && Menu->bHardwareRT && Menu->UsesLumen() ? 1 : 0;
+    if (Active && Active->GetInt()!=Enabled) Active->Set(Enabled,ECVF_SetByGameOverride);
 }
 
 void AAnzuWalker::SetDetail(int32 Choice)
 {
-    Detail=Choice;
+    // IDs 0,1,2 retain the original High / Ultra / Cinematic quality matrices.
+    Detail=AnzuGraphics::Safe(Choice);
+    const auto& Preset=AnzuGraphics::Profiles[Detail];
+    auto& Options=Menu->Graphics;
+    const int32 Indirect=Options.Get(Detail,AnzuGraphics::GI);
+    const int32 Reflections=Options.Get(Detail,AnzuGraphics::Reflection);
+    const int32 Shadows=Options.Get(Detail,AnzuGraphics::Shadow);
+    const int32 Textures=Options.Get(Detail,AnzuGraphics::Texture);
+    SceneQuality=Options.Get(Detail,AnzuGraphics::Scenery);
+    AtmosphereQuality=Options.Get(Detail,AnzuGraphics::Effects);
+    MirrorQuality=Reflections;
+    bDynamicShadows=Shadows>0;
     auto Level=Scalability::GetQualityLevels();
-    Level.SetFromSingleQualityLevel(Detail==0?2:3);
-    Level.ResolutionQuality=Detail==0?83.f:Detail==1?94.f:100.f;
-    Level.AntiAliasingQuality=Detail==2?4:3;
-    Level.TextureQuality=3;
-    Level.ViewDistanceQuality=3;
-    Level.FoliageQuality=3;
-    if (Detail==2)
+    Level.SetFromSingleQualityLevel(Preset.Base);
+    Level.AntiAliasingQuality=Preset.AA;
+    Level.TextureQuality=Textures;
+    Level.ViewDistanceQuality=SceneQuality;
+    Level.FoliageQuality=SceneQuality;
+    Level.GlobalIlluminationQuality=Indirect;
+    Level.ReflectionQuality=Reflections;
+    Level.ShadowQuality=Shadows;
+    Level.EffectsQuality=AtmosphereQuality;
+    if (Detail==AnzuGraphics::Cinema) Level.PostProcessQuality=4;
+
+    const FIntPoint Size=GEngine->GameViewport->Viewport->GetSizeXY();
+    Level.ResolutionQuality=Options.Scale>0?float(Options.Scale):float(Preset.Scale);
+    if (!Options.Scale && (Detail==AnzuGraphics::Integrated || Detail==AnzuGraphics::Low))
     {
-        Level.GlobalIlluminationQuality=4;
-        Level.ReflectionQuality=4;
-        Level.PostProcessQuality=4;
-        Level.ShadowQuality=4;
+        // Preserve native HUD text. Only the 3D scene is capped on high DPI desktops.
+        const float Height=Detail==AnzuGraphics::Integrated?540.f:720.f;
+        Level.ResolutionQuality=FMath::Min(Level.ResolutionQuality,FMath::Max(25.f,100.f*Height/FMath::Max(1,Size.Y)));
     }
-    if (Menu)
+    Menu->bRTSupported=IsRayTracingAllowed();
+    ApplyTracing();
+    Menu->bDLSS=UDLSSLibrary::IsDLSSSupported();
+    if (AnzuGraphics::IsDLSS(Menu->Upscale))
     {
-        Menu->bRTSupported=IsRayTracingAllowed();
-        ApplyTracing();
-        Menu->bDLSS=UDLSSLibrary::IsDLSSSupported();
-        if (Menu->bDLSS)
-        {
-            constexpr UDLSSMode Modes[]={UDLSSMode::Off,UDLSSMode::Quality,UDLSSMode::Balanced,UDLSSMode::Performance,UDLSSMode::DLAA};
-            bool Supported=false,Fixed=false;
-            float Optimal=0,Min=0,Max=0,Sharpness=0;
-            if (Menu->Upscale)
-            {
-                const auto Size=GEngine->GameViewport->Viewport->GetSizeXY();
-                UDLSSLibrary::GetDLSSModeInformation(Modes[Menu->Upscale],FVector2D(Size),Supported,Optimal,Fixed,Min,Max,Sharpness);
-            }
-            if (Supported && Optimal>0.f) Level.ResolutionQuality=Optimal;
-            else Menu->Upscale=0;
-            UDLSSLibrary::EnableDLSS(Menu->Upscale!=0);
-        }
+        constexpr UDLSSMode Modes[]={UDLSSMode::Off,UDLSSMode::Quality,UDLSSMode::Balanced,UDLSSMode::Performance,UDLSSMode::DLAA};
+        bool Supported=false,Fixed=false;
+        float Optimal=0,Min=0,Max=0,Sharpness=0;
+        if (Menu->bDLSS) UDLSSLibrary::GetDLSSModeInformation(Modes[Menu->Upscale],FVector2D(Size),Supported,Optimal,Fixed,Min,Max,Sharpness);
+        if (Supported && Optimal>0.f) Level.ResolutionQuality=Optimal;
         else Menu->Upscale=0;
     }
+    if (Menu->bDLSS) UDLSSLibrary::EnableDLSS(AnzuGraphics::IsDLSS(Menu->Upscale));
     if (AnzuEnvironment::Enabled() && FParse::Param(FCommandLine::Get(),TEXT("AnzuNative"))) Level.ResolutionQuality=100.f;
-    Scalability::SetQualityLevels(Level);
-    if (Menu) UE_LOG(LogTemp,Display,TEXT("Anzu screen: supported=%d DLSS mode=%d active=%d percentage=%.2f"),
-        int32(Menu->bDLSS),Menu->Upscale,int32(Menu->bDLSS && UDLSSLibrary::IsDLSSEnabled()),Level.ResolutionQuality);
-}
+    Options.ActualScale=Level.ResolutionQuality;
 
-void AAnzuWalker::Sky()
-{
-    struct FWeather
-    {
-        float Altitude,Azimuth,Radius,Lux,SkyPower,Haze;
-        FLinearColor Color;
-    };
-    static const FWeather Profiles[]={
-        {37,127,.59f,56800,1.15f,.0145f,FLinearColor(1.f,.94f,.882f)},
-        {49,125,7.5f,14600,1.83f,.027f,FLinearColor(.87f,.922f,1.f)},
-        {6.5f,-132,1.05f,18500,1.17f,.016f,FLinearColor(1.f,.69f,.46f)},
-        {16,134,.85f,1.35f,.86f,.015f,FLinearColor(.42f,.56f,.84f)}
-    };
-    const auto& Profile=Profiles[Lighting];
-    bNight=Lighting==3;
-    Sun->SetWorldRotation(FRotator(-Profile.Altitude,Profile.Azimuth,0));
-    Sun->SetLightSourceAngle(Profile.Radius);
-    Sun->SetLightColor(Profile.Color);
-    Sun->SetIntensity(Profile.Lux);
-    SkyLight->SetIntensity(Profile.SkyPower);
-    Mist->SetFogDensity(Profile.Haze);
-    if (Galaxy) { Galaxy->SetVisibility(bNight); }
-    if (Horizon) Horizon->SetNight(bNight);
     auto& Grade=View->PostProcessSettings;
-    Grade.bOverride_AutoExposureMinBrightness=true;
-    Grade.bOverride_AutoExposureMaxBrightness=true;
-    Grade.AutoExposureMinBrightness=bNight?(bSeaside?2.75f:4.55f):1.5f;
-    Grade.AutoExposureMaxBrightness=bNight?(bSeaside?4.6f:6.2f):16.f;
-    for (auto& Light:Gaslights) { Light->SetVisibility(bNight); }
-    if (DeckLens) DeckLens->SetScalarParameterValue(TEXT("Fill"),bNight?148.f:0.f);
-    const float Daylight[]={6190.f,3640.f,2440.f,0.f};
-    for (auto& Light:Clerestory)
+    Grade.bOverride_DynamicGlobalIlluminationMethod=true;
+    Grade.DynamicGlobalIlluminationMethod=Indirect?EDynamicGlobalIlluminationMethod::Lumen:EDynamicGlobalIlluminationMethod::None;
+    Grade.bOverride_ReflectionMethod=true;
+    Grade.ReflectionMethod=Reflections>=2?EReflectionMethod::Lumen:
+        Reflections==1?EReflectionMethod::ScreenSpace:EReflectionMethod::None;
+    Grade.LumenSceneLightingQuality=Grade.LumenSceneDetail=Grade.LumenFinalGatherQuality=Indirect<=1?.5f:2.f;
+    Grade.LumenReflectionQuality=Reflections>=2?2.f:.5f;
+    Grade.LumenFrontLayerTranslucencyReflections=Reflections>=2;
+    Grade.LumenReflectionsScreenTraces=Reflections>=2;
+    Grade.bOverride_AmbientOcclusionIntensity=Indirect==0 && Preset.Base==0;
+    Grade.AmbientOcclusionIntensity=Grade.bOverride_AmbientOcclusionIntensity?0.f:.5f;
+    const int32 AA=Menu->Upscale==6?1:Menu->Upscale==5?2:4;
+    if (AA==4) Level.AntiAliasingQuality=FMath::Max(2,Level.AntiAliasingQuality);
+    Scalability::SetQualityLevels(Level);
+    // All tier-specific overrides are written in both directions. Restoring Cinema
+    // must not inherit the previous tier's VSM, sample count or texture restrictions.
+    auto SetInt=[](const TCHAR* Key,int32 Value)
     {
-        Light->SetIntensity(Daylight[Lighting]);
-        Light->SetLightColor(Lighting==2?FLinearColor(1.f,.69f,.46f):FLinearColor(.83f,.91f,1.f));
-        Light->SetVisibility(!bNight);
-    }
+        auto* Var=IConsoleManager::Get().FindConsoleVariable(Key);
+        if (Var && Var->GetInt()!=Value) Var->Set(Value,ECVF_SetByGameOverride);
+    };
+    auto SetFloat=[](const TCHAR* Key,float Value)
+    {
+        auto* Var=IConsoleManager::Get().FindConsoleVariable(Key);
+        if (Var && !FMath::IsNearlyEqual(Var->GetFloat(),Value)) Var->Set(Value,ECVF_SetByGameOverride);
+    };
+    SetInt(TEXT("r.AntiAliasingMethod"),AA);
+    SetInt(TEXT("r.MaxAnisotropy"),Textures>=3?16:Textures==2?8:Textures==1?2:1);
+    SetInt(TEXT("r.Shadow.Virtual.SMRT.AdaptiveRayCount"),Shadows<2?1:0);
+    SetFloat(TEXT("r.Nanite.MaxPixelsPerEdge"),SceneQuality==0?4.f:SceneQuality==1?2.6f:SceneQuality==2?1.55f:1.f);
+    SetInt(TEXT("r.SkyLight.RealTimeReflectionCapture.VolumetricCloudResolutionDivider"),AtmosphereQuality<=1?4:2);
+    SetInt(TEXT("r.SkyLight.RealTimeReflectionCapture.TimeSlice.SkyCloudCubeFacePerFrame"),AtmosphereQuality<=1?1:2);
+    const int32 Limit=Options.Limit<0?Preset.FPS:Options.Limit;
+    SetFloat(TEXT("t.MaxFPS"),float(Limit));
+    if (Mist) Mist->SetVolumetricFog(AtmosphereQuality>=2 && Shadows>=2);
+    if (Map) Map->SetRenderingBudget(SceneQuality,MirrorQuality);
+    if (Fountain) Fountain->WaterQuality=AtmosphereQuality;
+    if (Sun && SkyLight) RefreshSky();
+    UE_LOG(LogTemp,Display,TEXT("Anzu graphics: quality=%d GI=%d reflection=%d shadows=%d surfaces=%d scenery=%d effects=%d AA=%d FPS=%d"),
+        Detail,Indirect,Reflections,Shadows,Textures,SceneQuality,AtmosphereQuality,AA,Limit);
+    UE_LOG(LogTemp,Display,TEXT("Anzu screen: supported=%d DLSS mode=%d active=%d percentage=%.2f"),
+        int32(Menu->bDLSS),Menu->Upscale,int32(Menu->bDLSS && UDLSSLibrary::IsDLSSEnabled()),Level.ResolutionQuality);
 }
 
 FVector AAnzuWalker::Feet() const { return GetActorLocation()-FVector(0,0,GetCapsuleComponent()->GetScaledCapsuleHalfHeight()); }
@@ -303,6 +332,7 @@ void AAnzuWalker::OpenDistrict(bool bCape,bool bSwitch)
 {
     if (Map && bSeaside) bTowerOpen=Map->TowerOpen();
     if (Map && !bSeaside && bSwitch) OpenDoors=Map->Opened();
+    Vending.Reset();
     Rest.Reset();
     bSeaside=bCape;
     Slide=Flip=Dismount=-1;
@@ -318,6 +348,9 @@ void AAnzuWalker::OpenDistrict(bool bCape,bool bSwitch)
         Cabinet->Destroy();
         Cabinet=nullptr;
     }
+    Climate.Lamps.Reset();
+    RainGrid.Reset();
+    Climate.CanopyAge=1.f;
     Gaslights.Reset();
     DeckLens=nullptr;
     Clerestory.Reset();
@@ -327,12 +360,15 @@ void AAnzuWalker::OpenDistrict(bool bCape,bool bSwitch)
     if (Horizon) { Horizon->Destroy(); Horizon=nullptr; }
     if (Map) { Map->Destroy(); }
     Map=GetWorld()->SpawnActor<AAnzuDistrict>();
+    if (!bCape) Map->StreetPlan=MoveTemp(PendingStreets);
+    Map->SetRenderingBudget(SceneQuality,MirrorQuality);
     Map->Assemble(bCape,Mount,Scene);
     if (!bCape && bSwitch) Map->RestoreDoors(OpenDoors);
     if (bCape) { Map->SetTowerOpen(bTowerOpen); AnzuCoast::Dress(Map,Scene); }
+    Vending=MakeShared<FAnzuVending>();
     Rest=MakeShared<FAnzuRest>();
     Rest->Initialize(Map,Figure,bCape);
-    if (Menu) Rest->Album=Menu->AlbumMask;
+    Rest->SetResident(bAnri);
     PrepareEffects();
     Mount->SetVisibility(false,true);
     {
@@ -377,6 +413,7 @@ void AAnzuWalker::OpenDistrict(bool bCape,bool bSwitch)
     if (!bCape)
     {
         Fountain=GetWorld()->SpawnActor<AAnzuFountain>();
+        Fountain->WaterQuality=AtmosphereQuality;
         Fountain->Setup(Map,Scene);
         Garden=GetWorld()->SpawnActor<AAnzuGarden>();
         Garden->Setup(Map,Scene);
@@ -385,6 +422,7 @@ void AAnzuWalker::OpenDistrict(bool bCape,bool bSwitch)
         AnzuHedges::Dress(Map,Scene);
         AnzuSurvey::Dress(Map,Scene);
         AnzuQuarter::Fill(Map);
+        Vending->Setup(Map);
         auto LocalLight=[&](FVector Position,FLinearColor Color,float Power,float Radius,
                             float Source=9.f,bool bDusk=true,bool bShadows=false,float Distance=4200.f)
         {
@@ -405,9 +443,13 @@ void AAnzuWalker::OpenDistrict(bool bCape,bool bSwitch)
             Lamp->RegisterComponent();
             if (bDusk) Gaslights.Add(Lamp);
         };
-        for (const auto& Entry:Scene->GetArrayField(TEXT("lamps")))
+        for (const auto& P:Map->AvenueLights)
+            LocalLight(P,FLinearColor(.943f,.91f,.746f),4680.f,1260.f,16.f,true,false,5330.f);
+        for (const auto& P:Map->RoadLights)
+            LocalLight(P,FLinearColor(.86f,.92f,1.f),4930.f,1080.f,23.f,true,false,4260.f);
+        for (const FVector& P:Map->StreetLights)
         {
-            LocalLight(AnzuData::Point(Entry->AsObject()),FLinearColor(1.f,.67f,.41f),4680.f,1260.f,16.f);
+            LocalLight(P,FLinearColor(1.f,.741f,.457f),1690.f,637.f,13.f,true,false,2430.f);
         }
         DeckLens=UMaterialInstanceDynamic::Create(Map->MaterialAt(81),Map);
         DeckLens->SetVectorParameterValue(TEXT("Tint"),FLinearColor(1.f,.805f,.56f));
@@ -427,8 +469,9 @@ void AAnzuWalker::OpenDistrict(bool bCape,bool bSwitch)
         for (const auto& Lamp:AnzuLamps::House)
         {
             const bool bPendant=Lamp.Lumens>760;
-            LocalLight(Lamp.Center-FVector(0,0,bPendant?Lamp.Radius*.62:7.),FLinearColor(1.f,.754f,.526f),
-                       Lamp.Lumens,bPendant?605.f:205.f,Lamp.Radius*.65f,false,bPendant,2350.f);
+            const bool bCheval=Lamp.Radius==10.f && Lamp.Center.Y< -30900. && Lamp.Center.X> -6000.;
+            LocalLight(Lamp.Center-FVector(bCheval?9.:0.,0,bPendant?Lamp.Radius*.62:7.),FLinearColor(1.f,.754f,.526f),
+                       Lamp.Lumens,bPendant?605.f:(bCheval?267.f:205.f),Lamp.Radius*.65f,false,bPendant,2350.f);
             if (bPendant)
                 LocalLight(Lamp.Center+FVector(0,0,15),FLinearColor(1.f,.816f,.652f),
                            Lamp.Lumens*.24f,494.f,76.f,false,false,1870.f);
@@ -478,7 +521,7 @@ void AAnzuWalker::OpenDistrict(bool bCape,bool bSwitch)
         GetCharacterMovement()->SetMovementMode(MOVE_Walking);
     }
     GetCharacterMovement()->StopMovementImmediately();
-    Sky();
+    RefreshSky();
     const FVector Spawn=bCape?Cape:(bSwitch?FVector(-4720,-815,108):Yard);
     SetActorLocation(Spawn+FVector(0,0,76.5),false,nullptr,ETeleportType::TeleportPhysics);
     Yaw=bCape?19.65f:(bSwitch?180.f:-91.85f);
@@ -550,8 +593,14 @@ void AAnzuWalker::Interact()
 {
     const FVector P=Feet();
     if (bRiding) { return; }
-    if (Rest->Active()) { Rest->Use(TEXT("U"),P,Heading); return; }
+    if (Rest->Active()) { Rest->Use(TEXT("F"),P,Heading); return; }
     ClearPose();
+    if (GetCharacterMovement()->IsMovingOnGround() && Changing<0 && Vending->Start(P,Heading,bAnri))
+    {
+        GetCharacterMovement()->StopMovementImmediately();
+        ConsumeMovementInputVector();
+        return;
+    }
     if (Cabinet)
     {
         const auto Local=Map->MachineRoot()->GetComponentTransform().InverseTransformPosition(P);
@@ -573,7 +622,7 @@ void AAnzuWalker::Interact()
         Motion=TEXT("ladder");
         return;
     }
-    if (Rest->Use(TEXT("U"),P,Heading))
+    if (Rest->Use(TEXT("F"),P,Heading))
     {
         GetCharacterMovement()->StopMovementImmediately();
         if (Rest->Activity()==TEXT("pray")) Media->Say(TEXT("pray"));
@@ -614,7 +663,8 @@ void AAnzuWalker::UpdateView()
         return;
     }
     TubYaw=31.f; TubPitch=-22.f; TubDistance=156.f;
-    Boom->SetRelativeLocation(FVector(0,0,bRiding?16:bLowPosture?17:33)+(Rest?Rest->Offset():FVector::ZeroVector));
+    const float Height=bRiding?16.f:bLowPosture?17.f:33.f-(Vending?38.f*Vending->Crouch():0.f);
+    Boom->SetRelativeLocation(FVector(0,0,Height)+(Rest?Rest->Offset():FVector::ZeroVector));
     Boom->SetWorldRotation(FRotator(Pitch+OrbitPitch,Yaw+OrbitYaw,0));
     Boom->TargetArmLength=Range+(bRiding?24:0);
     if (!Rest || !Rest->Active()) Figure->SetRelativeRotation(FRotator(0,Heading,0));
@@ -652,6 +702,12 @@ void AAnzuWalker::Tick(float Dt)
             if (++Frame==404) FPlatformMisc::RequestExit(false);
             return;
         }
+        static const bool bActivities=FParse::Param(FCommandLine::Get(),TEXT("AnzuHomeMotion"));
+        if (bActivities)
+        {
+#include "AnzuActivityViews.inl"
+            return;
+        }
         static const bool bCheckSeats=FParse::Param(FCommandLine::Get(),TEXT("AnzuSeats"));
         if (bCheckSeats)
         {
@@ -661,8 +717,21 @@ void AAnzuWalker::Tick(float Dt)
 #endif
         AnzuEnvironment::Frame(View,Figure,Detail,Menu->Upscale,[this](int32 Preset)
         {
-            if (Lighting!=Preset) { Menu->Weather=Lighting=Preset; Sky(); }
+#if WITH_EDITOR
+            Menu->TestOpen(TEXT("Walk"));
+            if (Preset==6)
+            {
+                Menu->bCanMeditate=true;
+                Menu->SkyName=TEXT("晴天");
+                Menu->ClockHour=14.6f;
+                Menu->TargetHour=18;
+                Menu->TestOpen(TEXT("Meditation"));
+            }
+#endif
+            Menu->Weather=Lighting=Preset>=6?0:Preset;
+            Sky();
         });
+        DrawRain(Dt);
         if (Figure->IsVisible())
         {
             Rig->ViewScale(FVector::Dist(GetActorLocation(),View->GetComponentLocation()),Detail==2);
@@ -735,8 +804,13 @@ void AAnzuWalker::Tick(float Dt)
         FPlatformMisc::RequestExit(false);
         return;
     }
+#if !UE_BUILD_SHIPPING
+    if (ReviewStep>0 && FParse::Param(FCommandLine::Get(),TEXT("AnzuVendingReview"))) Dt=1.f/30.f;
+#endif
     if (ReviewStep>0) { ReviewFrame(); }
+    if (!ReviewStep && !BootFrame) AdvanceClimate(Dt);
     Walk(PC,Dt);
+    if (!Loading && !Menu->InTitle()) DrawRain(Dt);
     if (Map && !bSeaside && !Menu->InTitle())
         Map->ReflectRoom(View->GetComponentLocation(),View->GetComponentRotation(),View->FieldOfView,Dt);
     if (Menu->InTitle() && !BootFrame && !ReviewStep)
@@ -749,6 +823,11 @@ void AAnzuWalker::Tick(float Dt)
 void AAnzuWalker::ReviewFrame()
 {
 #if !UE_BUILD_SHIPPING
+    if (FParse::Param(FCommandLine::Get(),TEXT("AnzuVendingReview")))
+    {
+        VendingReview(ReviewStep++-1);
+        return;
+    }
     if (FParse::Param(FCommandLine::Get(),TEXT("AnzuControls")))
     {
         StoryReview(ReviewStep++-1);
@@ -862,7 +941,8 @@ void AAnzuWalker::ReviewFrame()
 void AAnzuHUD::DrawHUD()
 {
     Super::DrawHUD();
-    if (AnzuEnvironment::Enabled() && !FParse::Param(FCommandLine::Get(),TEXT("AnzuPassage"))) return;
     auto* Walker=Cast<AAnzuWalker>(GetOwningPawn());
+    if (AnzuEnvironment::Enabled() && !FParse::Param(FCommandLine::Get(),TEXT("AnzuPassage")) &&
+        (!Walker || !Walker->Menu || !Walker->Menu->Active())) return;
     if (Walker && Canvas && Walker->Menu) Walker->RenderHUD(this,Canvas->SizeX,Canvas->SizeY);
 }

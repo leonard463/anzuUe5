@@ -16,6 +16,7 @@
 #include "UObject/UObjectGlobals.h"
 #include "Misc/PackageName.h"
 #include "AssetCompilingManager.h"
+#include "AnzuClimateBake.inl"
 #endif
 
 UAnzuBakeCommandlet::UAnzuBakeCommandlet()
@@ -29,10 +30,12 @@ UAnzuBakeCommandlet::UAnzuBakeCommandlet()
 int32 UAnzuBakeCommandlet::Main(const FString& Params)
 {
 #if WITH_EDITOR
+    if (FParse::Param(FCommandLine::Get(),TEXT("AnzuClimate"))) return AnzuClimateBake::Run();
     using namespace AnzuData;
     auto Scene=Read(TEXT("scene.json"));
-    const bool bFacades=FParse::Param(FCommandLine::Get(),TEXT("AnzuFacades"));
-    auto Library=bFacades ? Read(TEXT("../../Intermediate/StreetFacades/kit.json")) : Scene;
+    const bool bPlan=FParse::Param(FCommandLine::Get(),TEXT("AnzuPlan"));
+    const bool bFacades=bPlan || FParse::Param(FCommandLine::Get(),TEXT("AnzuFacades"));
+    auto Library=bPlan ? Read(TEXT("../../Intermediate/YamatePlan/kit.json")) : bFacades ? Read(TEXT("../../Intermediate/StreetFacades/kit.json")) : Scene;
     const auto& Meshes=Library->GetArrayField(TEXT("meshes"));
     const auto& Materials=Scene->GetArrayField(TEXT("materials"));
     TSet<int32> Transparent;
@@ -71,7 +74,7 @@ int32 UAnzuBakeCommandlet::Main(const FString& Params)
         if (M->GetBoolField(TEXT("skin"))) { continue; }
         const bool bVilla=M->GetStringField(TEXT("label")).StartsWith(TEXT("SM_House")) && !Transparent.Contains(Id);
         const FString Label=M->GetStringField(TEXT("label"));
-        const bool bStreet=(Label.StartsWith(TEXT("District ")) || Label.StartsWith(TEXT("SM_Ishikawa")) ||
+        const bool bStreet=(Label==TEXT("Park-m28-91b654") || Label.StartsWith(TEXT("District ")) || Label.StartsWith(TEXT("SM_Ishikawa")) ||
             Label.StartsWith(TEXT("SM_Utility")) || Label.StartsWith(TEXT("SM_Parking"))) && !Transparent.Contains(Id);
         if ((bHouseOnly && !bVilla) || (bStreetOnly && !bStreet)) { continue; }
         const FString Name=bFacades ? Label : MeshName(Id);
@@ -103,7 +106,16 @@ int32 UAnzuBakeCommandlet::Main(const FString& Params)
         IDs.Reserve(S.Count);
         for (int32 I=0;I<S.Count;++I)
         {
-            IDs.Add(Builder.AppendVertex(S.Vertices[I].Position()));
+            FVector Point=S.Vertices[I].Position();
+            if (!bFacades && Label==TEXT("District 15 Verge") && FMath::IsNearlyEqual(Point.Y,-2524.,.1))
+            {
+                Point.Y=-3040.;
+            }
+            if (!bFacades && Label==TEXT("Park-m28-91b654") && Point.X> -985. && Point.Y> -3050.)
+            {
+                Point.X-=FMath::SmoothStep(-985.,-728.,Point.X)*102.;
+            }
+            IDs.Add(Builder.AppendVertex(Point));
         }
         int32 First=0;
         int32 SlotIndex=0;
@@ -117,10 +129,19 @@ int32 UAnzuBakeCommandlet::Main(const FString& Params)
                 const int32 MatId=DefaultSlots[Id][SlotIndex];
                 const FString Shader=Materials[MatId]->AsObject()->GetStringField(TEXT("shader"));
                 bVertexTint=Shader==TEXT("Anzu/VertexLit") || Shader==TEXT("Anzu/CatchFelt");
-                Interface=LoadObject<UMaterialInterface>(nullptr,*MaterialPath(MatId));
+                const bool bDrinkPrint=MatId==191 && (Name==TEXT("SM_Detail_0083") || Name==TEXT("SM_Atelier_2514"));
+                FString Finish=bDrinkPrint ? FString(TEXT("/Game/Anzu/Materials/M_YamateDrinks.M_YamateDrinks")) : MaterialPath(MatId);
+                if (bPlan)
+                {
+                    const auto Node=Library->GetArrayField(TEXT("nodes"))[Id]->AsObject();
+                    const FString Coat=Node->GetArrayField(TEXT("paint"))[SlotIndex]->AsString();
+                    if (!Coat.IsEmpty())
+                        Finish=TEXT("/Game/Anzu/Architecture/MI_Bluff_")+Coat+TEXT(".MI_Bluff_")+Coat;
+                }
+                Interface=LoadObject<UMaterialInterface>(nullptr,*Finish);
                 if (!Interface)
                 {
-                    UE_LOG(LogTemp,Error,TEXT("Missing material %s. Run Materials.py before baking geometry."),*MaterialPath(MatId));
+                    UE_LOG(LogTemp,Error,TEXT("Missing material %s. Run Materials.py before baking geometry."),*Finish);
                     return 3;
                 }
             }
@@ -183,12 +204,22 @@ int32 UAnzuBakeCommandlet::Main(const FString& Params)
         if (bFacades)
         {
             Nanite.bEnabled=!Transparent.Contains(Id);
+            if (bPlan)
+            {
+                Nanite.PositionPrecision=6;
+                if (Name.StartsWith(TEXT("SM_Yamate_Glass_"))) Nanite.bEnabled=false;
+            }
             Nanite.FallbackTarget=ENaniteFallbackTarget::PercentTriangles;
             // Keep the small bevels and the glazing islands in the ray tracing fallback.
             Nanite.bExplicitTangents=true;
+            if (Name.StartsWith(TEXT("SM_Atelier_25")) && Name!=TEXT("SM_Atelier_2513"))
+            {
+                Nanite.ShapePreservation=ENaniteShapePreservation::PreserveArea;
+                Nanite.PositionPrecision=5;
+            }
             Nanite.FallbackPercentTriangles=1.f;
             Nanite.FallbackRelativeError=0.f;
-            UE_LOG(LogTemp,Display,TEXT("Anzu facade %s: %d triangles and %d material sections"),*Name,S.IndexCount/3,SlotIndex);
+            UE_LOG(LogTemp,Display,TEXT("Anzu architecture %s: %d triangles and %d material sections"),*Name,S.IndexCount/3,SlotIndex);
         }
         if (bCollision && Nanite.bEnabled)
         {

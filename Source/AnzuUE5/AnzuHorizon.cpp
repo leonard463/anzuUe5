@@ -21,47 +21,6 @@ namespace AnzuBay
         return FMath::PerlinNoise2D(FVector2D(X/W+7.39,Y/W+5.28));
     }
 
-    double Margin(double X,double Y)
-    {
-        auto Outside = [X,Y](double X0,double X1,double Y0,double Y1)
-        {
-            return FMath::Max(FMath::Max(X0-X,X-X1),FMath::Max(Y0-Y,Y-Y1));
-        };
-        return FMath::Min3(Outside(-377,4,-122,60),Outside(-125,-55,-443,-119),Outside(-176,-5,-492,-343));
-    }
-
-    double SurveyedRise(double X,double Y)
-    {
-        static constexpr int16 Decimetres[85][55]={
-#include "AnzuRelief.inl"
-        };
-        const double Easting=FMath::Clamp(50.+X*1.55/25.,0.,54.);
-        const double Northing=FMath::Clamp(56.+Y*1.55/25.,0.,84.);
-        const int32 I=FMath::Min(53,FMath::FloorToInt(Easting));
-        const int32 J=FMath::Min(83,FMath::FloorToInt(Northing));
-        auto Row=[&](int32 R)
-        {
-            return FMath::Lerp(double(Decimetres[R][I]),double(Decimetres[R][I+1]),Easting-I);
-        };
-        return FMath::Lerp(Row(J),Row(J+1),Northing-J)*.1;
-    }
-
-    double Land(double X,double Y)
-    {
-        const double D = Margin(X,Y);
-        const double Fall = FMath::SmoothStep(226.,280.,-X);
-        const double Base = -1.35-8.1*Fall;
-        const double NorthDock=FMath::SmoothStep(63.,274.,Y);
-        const double Rise=SurveyedRise(X,Y);
-        const double Elevation=Sea+FMath::Max(1.72,.52*Rise)+.57*Noise(X,Y,17.)+.21*Noise(X,Y,7.);
-        const double Shoulder=FMath::Lerp(Base,Elevation,FMath::SmoothStep(1.,82.,D));
-        const double Plateau=FMath::Lerp(Shoulder,Sea+1.98,NorthDock*FMath::SmoothStep(-120.,-5.,X));
-        const double Bay=-4.-34.*FMath::SmoothStep(54.,149.,-Y)-8.*NorthDock;
-        const double ShoreStart=Bay+(6.+21.*FMath::SmoothStep(80.,240.,-Y))*Noise(X,Y,54.);
-        const double Shore=FMath::SmoothStep(0.,29.+14.*FMath::SmoothStep(60.,180.,FMath::Abs(Y)),X-ShoreStart);
-        return FMath::Lerp(Plateau,Sea-8.,Shore);
-    }
-
     struct FSurface
     {
         TArray<FVector> Points,Normals;
@@ -150,21 +109,6 @@ namespace AnzuBay
 
     void Relief(FSurface& Ground,FSurface& Water)
     {
-        constexpr int32 Columns=143, Rows=221;
-        for (int32 J=0;J<Rows;++J)
-        {
-            for (int32 I=0;I<Columns;++I)
-            {
-                const double X=(I-132)*6., Y=(J-149)*6.;
-                const FVector Normal(Land(X-2,Y)-Land(X+2,Y),Land(X,Y-2)-Land(X,Y+2),4.);
-                const double Height=Land(X,Y);
-                const float Patch=float(.48+.48*Noise(X,Y,49)+.25*Noise(X,Y,14));
-                const auto Vegetation=FMath::Lerp(FLinearColor(.036f,.092f,.049f),FLinearColor(.158f,.257f,.086f),Patch);
-                const auto Tint=FMath::Lerp(Vegetation,FLinearColor(.156f,.174f,.146f),float(FMath::SmoothStep(2.,8.,Normal.Size2D())));
-                const int32 K=Ground.Add(FVector(X,Y,Height),Normal,Tint);
-                if (I && J) { Ground.Face(K-Columns-1,K-Columns,K,K-1); }
-            }
-        }
         for (int32 Layer=0;Layer<3;++Layer)
         {
             // Set the graded shore behind the island wharves. Continue over the crest
@@ -804,61 +748,6 @@ namespace AnzuBay
             }
         }
 
-        void MarineTower(FSurface& M,FSurface& Lights)
-        {
-            const FVector Origin(67.,423.,Sea+2.2);
-            Drum(M,Origin,0.,3.2,22.5,21.4,Freight::Steel);
-            Drum(M,Origin,3.2,16.,20.9,20.9,Glazing);
-            for (int32 K=1;K<=4;++K)
-            {
-                const double H=K*3.71;
-                Drum(M,Origin,H,H+.98,21.5,21.5,Silver);
-            }
-            Drum(M,Origin,16.,16.12,21.6,.05,Freight::Steel);
-            Drum(M,Origin,16.,93.,2.52,2.52,Core);
-            constexpr int32 Bays=11;
-            for (int32 J=0;J<Bays;++J)
-            {
-                const double A=double(J)/Bays,B=double(J+1)/Bays;
-                const auto Ring=[Origin](double T,int32 I)
-                {
-                    return Origin+Up*(16.+75.*T)+Decagon(I)*(4.66+9.97*FMath::Pow(1.-T,1.92));
-                };
-                for (int32 I=0;I<10;++I)
-                {
-                    const auto U=Ring(A,I),V=Ring(A,I+1),X=Ring(B,I),Y=Ring(B,I+1);
-                    M.Beam(U,X,.428,.465,Silver);
-                    M.Beam(U,V,.286,.236,Silver);
-                    M.Beam(U,Y,.173,.17,Silver*.81f);
-                    M.Beam(V,X,.173,.17,Silver*.8f);
-                    if (J%2==0) M.Beam(U,Origin+Up*(16.+75.*A)+Decagon(I)*2.5,.21,.23,Core);
-                    const auto W=Decagon(I)*.31;
-                    Lights.Quad(U+W*.4,X+W*.4,X+W*1.58,U+W*1.58,{.84f,.87f,1.f,.285f});
-                }
-            }
-            Drum(M,Origin,89.6,92.8,4.55,8.52,Silver);
-            Drum(M,Origin,92.8,100.65,8.13,8.13,Glazing);
-            for (double Z:{92.55,96.21,99.9})
-            {
-                Drum(M,Origin,Z,Z+.73,8.62,8.62,Silver);
-            }
-            for (int32 I=0;I<10;++I)
-            {
-                const auto A=Decagon(I)*8.26,B=Decagon(I+1)*8.26;
-                M.Beam(Origin+A+Up*93.,Origin+A+Up*100.,.33,.33,Silver);
-                for (double Z:{93.33,97.})
-                {
-                    const auto P=Origin+Up*Z+FMath::Lerp(A,B,.06);
-                    const auto Q=Origin+Up*Z+FMath::Lerp(A,B,.94);
-                    Lights.Quad(P,Q,Q+Up*2.83,P+Up*2.83,{1.f,.792f,.538f,.267f});
-                }
-            }
-            Drum(M,Origin,100.55,101.83,8.65,3.5,Silver);
-            Drum(M,Origin,101.78,104.85,3.5,3.5,Core);
-            Drum(M,Origin,104.85,106.,3.64,.025,Silver);
-            Flare(Lights,Origin+Up*106.,Beacon,.63);
-        }
-
         void HikawaMaru(FSurface& M,FSurface& Lights)
         {
             const FVector Origin(188.,544.,Sea);
@@ -1017,7 +906,6 @@ namespace AnzuBay
     {
         const FLinearColor Rust(.57f,.129f,.055f),Blue(.054f,.144f,.217f),Concrete(.28f,.309f,.328f),Ivory(.745f,.746f,.706f);
         FRandomStream Seeded(8248);
-        Yamashita::MarineTower(Port,Lights);
         Yamashita::HikawaMaru(Port,Lights);
         for (int32 Side : {-1,1})
         {
@@ -1247,6 +1135,7 @@ void AAnzuHorizon::Build(AAnzuDistrict* Map)
             Batch=NewObject<UInstancedStaticMeshComponent>(this);
             Batch->SetupAttachment(GetRootComponent());
             Batch->SetStaticMesh(Map->ShapeAt(Id));
+            if (Id==268 || Id==269) { Batch->SetMaterial(0,Map->MaterialAt(178)); }
             if (Id==144) { Batch->SetMaterial(0,Map->MaterialAt(167)); }
             Batch->SetCollisionEnabled(ECollisionEnabled::NoCollision);
             Batch->SetCanEverAffectNavigation(false);
@@ -1272,46 +1161,12 @@ void AAnzuHorizon::Build(AAnzuDistrict* Map)
         StreetTree(14.3,399.+I*8.14,.361);
         StreetTree(34.6,398.88+I*8.22,.319);
     }
-    for (int32 J=0;J<16;++J)
-    {
-        if (J==3 || J==4 || J==7 || J==12) continue;
-        Plant(90,129.7,322.75+J*3.5,Sea+2.37,J%3?90.:270.,FVector(.97));
-    }
-    constexpr int32 Homes[]={66,70,74,78,172,176};
-    int32 Houses=0,Trees=0;
-    for (int32 Row=-36;Row<=12;++Row)
-    {
-        for (int32 Col=-31;Col<=0;++Col)
-        {
-            const double X=Col*16.+R.FRandRange(-1.8f,1.8f),Y=Row*15.+R.FRandRange(-2.f,2.f);
-            const double Distance=Margin(X,Y);
-            if (Distance<15. || Distance>183.) { continue; }
-            const double Height=Land(X,Y);
-            if (Height<Sea+4.3) { continue; }
-            const double Slope=FMath::Abs(Land(X+4.,Y)-Land(X-4.,Y))+FMath::Abs(Land(X,Y+4.)-Land(X,Y-4.));
-            const float Pick=R.FRand();
-            if (Slope<3.4 && Pick<.58+Noise(X,Y,54)*.52 && Row%5!=0)
-            {
-                const double Angle=Row%2==0 ? 0. : 180.;
-                Plant(Homes[R.RandRange(0,5)]-(Distance<45.?1:0),X,Y,Height-.48,Angle+R.FRandRange(-6,6),FVector(1.,1.,R.FRandRange(.91f,1.22f)));
-                ++Houses;
-            }
-            else if (Trees<425 && Distance<119.)
-            {
-                const double Size=R.FRandRange(.35f,.77f);
-                const double Angle=R.FRandRange(-180,180);
-                const FVector Scale(Size,Size,Size*R.FRandRange(.86f,1.19f));
-                for (const int32 Id : {140,144,148}) { Plant(Id,X,Y,Height-.58,Angle,Scale); }
-                ++Trees;
-            }
-        }
-    }
-    UE_LOG(LogTemp,Display,TEXT("Anzu bay: %d hillside homes, %d tree crowns"),Houses,Trees);
 }
 
 void AAnzuHorizon::SetNight(bool bEnabled)
 {
-    if (!HarbourLights) return;
+    if (!HarbourLights || LastPhase==int32(bEnabled)) return;
+    LastPhase=int32(bEnabled);
     HarbourLights->SetVisibility(bEnabled);
     BridgeFinish->SetVectorParameterValue(TEXT("Tint"),bEnabled?FLinearColor(.858f,.934f,1.f):FLinearColor::White);
     BridgeFinish->SetScalarParameterValue(TEXT("Fill"),bEnabled?6.3f:0.f);

@@ -4,6 +4,7 @@
 class AAnzuDistrict;
 class FAnzuRig;
 class FJsonObject;
+struct FAnzuHomeKit;
 class USceneComponent;
 
 class FAnzuRest
@@ -12,11 +13,14 @@ public:
     void Initialize(AAnzuDistrict* District,USceneComponent* Body,bool bSeaside);
     bool Use(FName Key,FVector Feet,float Heading);
     void Leave();
+    void SetResident(bool bAnri) { bReader=bAnri; }
+    bool Working() const { return Action==TEXT("study") || Action==TEXT("crepe"); }
+    bool MirrorDancing() const { return Action==TEXT("mirror") && MirrorBlend>.005f; }
     void EndForTravel();
     void TurnAtMirror();
     bool Active() const { return !Action.IsNone(); }
     bool Tick(float Dt,bool bPhoto,bool bUniform,bool bNoShoes,FAnzuRig& Rig,float& Heading);
-    FString Hint(FVector Feet) const;
+    FString Hint(FVector Feet,const FString& KeyText=TEXT("F")) const;
     bool BesideFixture(FVector Feet) const;
     FVector BathFocus() const { return Place+FVector(0,0,9.5); }
     FVector Offset() const { return CameraOffset; }
@@ -28,7 +32,6 @@ public:
     bool DollFallen() const { return HasDoll() && bTopple && DollAge>=2.f; }
     void Save(const TSharedPtr<FJsonObject>& Object) const;
     void Load(const TSharedPtr<FJsonObject>& Object);
-    int32 Album=0;
     bool bNightRequest=false;
     TWeakObjectPtr<USceneComponent> Textbook;
 
@@ -60,6 +63,15 @@ private:
     void Drink(FAnzuRig& Rig);
     void EndDrink();
     void PrepareWine();
+    void MirrorPose(FAnzuRig& Rig);
+    float HomeSmile() const;
+    void PrepareHome();
+    void HomePose(FAnzuRig& Rig);
+    void EndHome();
+    void ShowHome(bool bVisible);
+    TSharedPtr<FAnzuHomeKit> Home;
+    float HomeAge=0.f;
+    bool bReader=false;
     float WineAge=-1.f,Blush=0.f;
     bool bWineChecked=false,bToast=false;
     TWeakObjectPtr<USceneComponent> Glass,Bottle;
@@ -75,7 +87,7 @@ private:
     FQuat Initial=FQuat::Identity,Seat=FQuat::Identity,Bed=FQuat::Identity;
     FTransform ChairHome=FTransform::Identity,LidHome=FTransform::Identity;
     float Age=0,Phase=0,Duration=0,ToyAge=-1,ToyReach=0,NextToy=4,DollAge=-1,DollLife=0;
-    float MirrorAngle=0.f,MirrorGoal=0.f;
+    float MirrorAngle=0.f,MirrorGoal=0.f,MirrorBlend=0.f;
 
     bool bCompact=false;
     bool bCape=false,bRail=false,bRising=false,bTopple=false,bPrayed=false,bPhotoLast=false;

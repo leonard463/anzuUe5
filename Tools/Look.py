@@ -35,6 +35,7 @@ def attach(index,parent):
 
 courtyard=runpy.run_path(str(base/'Tools/Courtyard.py'))
 courtyard['textures'](lib,tools)
+runpy.run_path(str(base/'Tools/YamateSurfaces.py'))['import_scans'](lib,tools)
 for i,info in enumerate(models):
     shader=info['shader']
     if shader in ('Yamate/Basin Water','Yamate/Pacific'):
