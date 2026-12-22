@@ -259,5 +259,6 @@ if($Task -eq 'Package'){
     if($LASTEXITCODE -ne 0){throw 'Windows packaging failed'}
     Copy-Item -LiteralPath "$project\Build\VehicleAudio.txt" -Destination "$project\Playable\Windows\VehicleAudio.txt" -Force
     Copy-Item -LiteralPath "$project\Build\GSI.txt" -Destination "$project\Playable\Windows\GSI.txt" -Force
+    & "$PSScriptRoot\BuildUpdater.ps1" -Windows "$project\Playable\Windows"
     Get-ChildItem -LiteralPath "$project\Playable" -Recurse -Filter 'AnzuUE5.exe'|ForEach-Object FullName
 }

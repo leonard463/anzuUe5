@@ -1,4 +1,5 @@
 #include "AnzuMenu.h"
+#include "AnzuUpdate.h"
 #include "RHI.h"
 #include "AnzuPair.h"
 #include "AnzuGear.h"
@@ -126,6 +127,7 @@ struct FAnzuMenu::FState
     }
 
     FAnzuMenu& M;
+    FAnzuUpdate Update;
     FName Page = TEXT("Walk");
     FName Pending;
     FString Question;
@@ -434,6 +436,11 @@ void FAnzuMenu::FState::Execute(FName Command, int32 Value)
 {
     using namespace AnzuMenuUI;
 
+    if (Command == TEXT("OnlineUpdate") && Page == TEXT("Title"))
+    {
+        Update.Start();
+        return;
+    }
     if (Page==TEXT("Duo") && (Command==TEXT("guestSchool") || Command==TEXT("guestOffice")))
     {
         M.Action(Command);
@@ -807,6 +814,15 @@ bool FAnzuMenu::Tick(APlayerController* PC, float Dt)
 {
     if (!State || !PC) { return false; }
     FState& S = *State;
+    if (S.Update.Busy())
+    {
+        if (S.Update.Poll()) { Action(TEXT("exit")); }
+        else if (PC->WasInputKeyJustPressed(EKeys::Escape) || PC->WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Right))
+        {
+            S.Update.Cancel();
+        }
+        return true;
+    }
     const bool bWasOpen = Active();
     if (S.Capture.IsValid() && !FScreenshotRequest::IsScreenshotRequested())
     {
@@ -1015,6 +1031,23 @@ void FAnzuMenu::FState::Title()
     Button(TEXT("title_extra"), TEXT("Extra"));
     Button(TEXT("title_config"), TEXT("Config"));
     Button(TEXT("title_exit"), TEXT("Quit"));
+    const bool Busy = Update.Busy();
+    const int32 Mode = Busy ? 0 : Hit({1124,541,124,149}, TEXT("OnlineUpdate"));
+    const float D = Mode == 2 ? 104.f : Mode ? 122.f : 112.f;
+    Art(TEXT("OnlineUpdate"), {1186-D*.5f,655-D,D,D}, Busy ? .65f : 1.f);
+    const FRect Caption{1124,655,124,34};
+    Fill(Caption, Mode ? Sage : FLinearColor(.07f,.036f,.019f,.84f));
+    Text(Busy ? TEXT("更新中") : TEXT("检查更新"), Caption, 17, FLinearColor::White);
+    if (!Update.Status.IsEmpty())
+    {
+        Fill({763,632,345,57}, FLinearColor(.033f,.046f,.022f,.91f));
+        Text(Update.Status,{773,632,325,Busy ? 32.f : 57.f},16,FLinearColor::White);
+        if (Busy)
+        {
+            Text(TEXT("完成后自动重启    Esc / B 取消"),{773,662,325,21},12,FLinearColor(.84f,.9f,.61f));
+            if (Update.Progress > 0.f) { Fill({763,686,345*Update.Progress,3},FLinearColor(.6f,.84f,.15f)); }
+        }
+    }
 }
 
 void FAnzuMenu::FState::Side()
