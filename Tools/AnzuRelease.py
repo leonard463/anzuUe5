@@ -20,6 +20,7 @@ KEY = Path(os.environ['LOCALAPPDATA']) / 'AnzuPublisher' / 'release.dpapi'
 PUBLIC = ROOT / 'Tools/AnzuPublic.txt'
 VERSION = re.search(r'^ProjectVersion=(\d+\.\d+\.\d+)\s*$', (ROOT / 'Config/DefaultGame.ini').read_text(encoding='utf-8-sig'), re.M)[1]
 GAME = ROOT / 'Playable/Windows'
+FIRST_ONLINE = '0.0.4'
 FILES = ('AnzuUE5.exe', 'AnzuUpdate.exe', 'AnzuVersion.txt', 'NOTICES.txt', 'VehicleAudio.txt', 'GSI.txt', 'ShinkuReadme.txt')
 TREES = ('AnzuUE5/Binaries/', 'AnzuUE5/Content/Paks/', 'AnzuUE5/Plugins/', 'Engine/')
 MAX_BLOCK = 262144
@@ -27,6 +28,17 @@ MAX_BLOCK = 262144
 
 def b64(data):
     return base64.b64encode(data).decode('ascii')
+
+
+def version_number(tag):
+    return tuple(map(int, tag.split('.')))
+
+
+def online_bases():
+    for path in sorted((RELEASE / 'Bases').glob('*.json.gz')):
+        base = path.name[:-8]
+        if version_number(FIRST_ONLINE) <= version_number(base) < version_number(VERSION):
+            yield base, path
 
 
 def signing_key(init=False):
@@ -95,7 +107,7 @@ def save_base(ver, entries):
 
 
 def make_patch(folder, base, target, old, new, key, out):
-    if tuple(map(int, base.split('.'))) >= tuple(map(int, target.split('.'))):
+    if version_number(base) >= version_number(target):
         raise ValueError('Expected an upgrade')
     stem = 'Anzu-' + base + '-to-' + target
     delta = out / (stem + '.delta')
@@ -125,6 +137,8 @@ def make_patch(folder, base, target, old, new, key, out):
 
 def release():
     key = signing_key()
+    if version_number(VERSION) <= version_number(FIRST_ONLINE):
+        raise ValueError('Online patches start with V0.0.5')
     if (RELEASE / 'Bases' / (VERSION + '.json.gz')).exists():
         raise ValueError('Version already published. Increase ProjectVersion before creating a release.')
     if (GAME / 'AnzuVersion.txt').read_text().strip() != VERSION or not (GAME / 'AnzuUpdate.exe').exists():
@@ -132,14 +146,11 @@ def release():
     out = RELEASE / ('V' + VERSION)
     out.mkdir(parents=True, exist_ok=True)
     new = catalogue(GAME)
-    bases = sorted((RELEASE / 'Bases').glob('*.json.gz'))
-    if not bases:
-        raise ValueError('Missing earlier baseline')
-    for path in bases:
-        base = path.name[:-8]
-        if base != VERSION:
-            with gzip.open(path, 'rt') as f:
-                make_patch(GAME, base, VERSION, json.load(f), new, key, out)
+    if not (RELEASE / 'Bases' / (FIRST_ONLINE + '.json.gz')).exists():
+        raise ValueError('Missing V0.0.4 baseline')
+    for base, path in online_bases():
+        with gzip.open(path, 'rt') as f:
+            make_patch(GAME, base, VERSION, json.load(f), new, key, out)
     with gzip.open(out / 'candidate.json.gz', 'wt') as f:
         json.dump(new, f, separators=(',', ':'))
     archive = out / ('V' + VERSION + '.zip')
@@ -157,7 +168,9 @@ def release():
 
 def verify():
     out = RELEASE / ('V' + VERSION)
-    with gzip.open(out / 'candidate.json.gz', 'rt') as fp:
+    candidate = out / 'candidate.json.gz'
+    index = candidate if candidate.is_file() else RELEASE / 'Bases' / (VERSION + '.json.gz')
+    with gzip.open(index, 'rt') as fp:
         files = json.load(fp)
     with zipfile.ZipFile(out / ('V' + VERSION + '.zip')) as z:
         expected = {'Windows/' + name: record['sha'] for name, record in files.items()}
@@ -170,10 +183,7 @@ def verify():
                 if hashlib.file_digest(stream, 'sha256').hexdigest() != sha:
                     raise ValueError(name)
     public = rsa.RSAPublicNumbers(65537, int.from_bytes(base64.b64decode(PUBLIC.read_bytes()), 'big')).public_key()
-    for path in sorted((RELEASE / 'Bases').glob('*.json.gz')):
-        base = path.name[:-8]
-        if base == VERSION:
-            continue
+    for base, _ in online_bases():
         stem = 'Anzu-' + base + '-to-' + VERSION
         sig, payload = (out / (stem + '.sig')).read_bytes().splitlines()
         raw = base64.b64decode(payload)
@@ -188,13 +198,10 @@ def verify():
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=['init', 'release', 'verify', 'promote', 'legacy'])
-    parser.add_argument('--folder', type=Path)
+    parser.add_argument('action', choices=['init', 'release', 'verify', 'promote'])
     args = parser.parse_args()
     if args.action == 'init':
         signing_key(True)
-    elif args.action == 'legacy':
-        save_base('0.0.3', catalogue(args.folder))
     elif args.action == 'verify':
         verify()
     elif args.action == 'promote':
