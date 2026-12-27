@@ -2,13 +2,18 @@
 
 一款用 Unreal Engine 5.9 制作的非官方同人散步游戏。沿横滨山手的坡道去看海，也可以回鹰仓家做一份可丽饼，或等一场雨。
 
-[下载 Windows x64 版](https://github.com/leonard463/anzuUe5/releases/latest) · [山手街区构建说明](Tools/Yamate/README.md)
+[首次安装：Windows x64 基础包](https://github.com/leonard463/anzuUe5/releases/download/V0.0.4/V0.0.4.zip) · [最新更新](https://github.com/leonard463/anzuUe5/releases/latest) · [山手街区构建说明](Tools/Yamate/README.md)
 
-下载发布页的 Windows 压缩包，完整解压后打开 `Windows/AnzuUE5.exe`。请保留同目录下的游戏文件。
+首次安装请将基础包完整解压到可写目录，运行 `Windows/AnzuUE5.exe`。在 V0.0.4 封面右下角点一次「检查更新」，即可自动下载、校验并安装 V0.0.5。请预留 10 GB 空间，无需手动下载分卷。新版有单个文件超过 4 GB，无法安装到 FAT32 盘。
 
 已安装 V0.0.3 的玩家可下载 [V0.0.4 覆盖包](https://github.com/leonard463/anzuUe5/releases/download/V0.0.4/Anzu-V0.0.3-to-V0.0.4-Overwrite.zip)。请先关闭游戏，将压缩包中 `Windows` 文件夹内的全部内容复制到旧版 `AnzuUE5.exe` 所在目录，合并文件夹并替换同名文件。
 
-V0.0.4 已内置更新程序。从 V0.0.5 起，点击主菜单右下角的「检查更新」即可下载适用的增量包，校验后自动安装并重启。请将游戏解压到可写目录。
+## V0.0.5 新增
+
+- 乘电车去横滨港未来坐摩天轮，也可以去泳池游泳。
+- 赛车新增单人计时和 AI 竞速，可选赛道、天气和车型。
+- Extra 新增更衣室和实验性自由搭配，可为杏铃和杏璃分别挑选衣装、鞋袜和饰品。
+- 角色互动和换装时支持自由镜头，按 Q 选动作、P 选运动姿势、B 打开双人合照，按 Enter 拍照或录制 5 秒短片。
 
 ## 显示
 
